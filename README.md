@@ -47,7 +47,7 @@ It uses free data: an [Alpaca](https://alpaca.markets) account for prices and ne
   - pages draw from saved copies at once, then refresh;
   - the server warms up your watchlist's pages in the background;
   - a priority queue keeps the page you're looking at first in line.
-- **Dark and light themes** that follow you across pages and tabs, and a hover explanation on every heading.
+- **Dark and light themes** that follow you across pages and tabs, a hover explanation on every heading, and what each company, coin or index is when you hover its ticker.
 
 ## The QQQ weak-close bounce: the one rule that passed
 
@@ -188,7 +188,7 @@ Every test included trading costs. Rules and pass marks were fixed before lookin
 | Header | Price (live), change over 24 hours and over the window, session (pre-market, open, after hours), a one-line description of the company with sector, headquarters, staff and website, and an add/remove watchlist button. When you scroll down, the top bar keeps the symbol, live price, change and session in view; click it to go back up. |
 | Price history | Candlesticks from 1 day to 5 years. **Intervals:** 1/5/15 minutes on 1D, 15/30/60 minutes on 5D. **Extended hours:** overnight (8 pm – 4 am ET), pre-market and after hours, drawn lighter; each intraday day runs 8 pm to 8 pm, as the exchanges count it from 6 Dec 2026. Overnight bars come from Blue Ocean (an overnight venue), and from all exchanges once Alpaca's full-market bars carry the overnight session. **Indicators:** 50/200-day averages, volume and a current-price line. **Drawing:** price lines and trend lines, kept per stock in your browser. The last candle moves with the live price. |
 | Watchlist | Your watchlist with live prices, beside the chart |
-| Market details | **Market:** open, live IEX bid/ask/last sale with sizes, high, low, volume, average volume, previous close, 52-week high/low, exchange. **Financials:** market cap and P/E at today's price, forward P/E, EPS, dividend yield, beta, revenue, profit margin. Funds show family, assets, expense ratio and yield instead. **Earnings chart:** the last 8 reports' EPS against estimates (beats green, misses red, the next estimate hollow), or quarterly revenue. |
+| Market details | **Market:** open, live IEX bid/ask/last sale with sizes, high, low, volume, average volume, previous close, 52-week high/low, exchange. **Financials:** market cap and P/E at today's price, forward P/E, EPS, dividend yield, beta, revenue, profit margin. Funds show family, assets, expense ratio and yield instead. **Earnings chart:** the last 8 reports' EPS against estimates (beats green, misses red, the next estimate hollow), or quarterly revenue. A quarter that came mostly before the stock listed is marked "before listing" and not compared: the company then had far fewer shares (Kailera's first 2026 quarter: a loss of $3,650 a share on 21,607 shares). The profit margin is worked out from the last four quarters when Yahoo gives none. |
 | Tiles | Change over 1D, 1W, 1M, 3M, YTD and 1Y; 52-week range; 50/200-day averages; dollar volume; expected move; implied volatility; next earnings date |
 | Buy/sell signal | Only on funds where a tested rule applies (see above) |
 | Wall Street analysts | Average, median, high and low 12-month targets, ratings, earnings and revenue estimates (with each period's end month and the next report date), each firm's latest call, how past targets on this stock turned out a year later, and the company's own guidance from its headlines |
@@ -259,7 +259,7 @@ There is **no buy/sell signal** for coins: hourly trading rules and buying dips 
 
 ## How it works inside
 
-- **Server:** a FastAPI app (`dashboard/server.py`) on 127.0.0.1:8765 serves the main page, the stock page and the coin page, and a JSON API. Static files are sent with `Cache-Control: no-cache`, so code changes appear on a plain reload.
+- **Server:** a FastAPI app (`dashboard/server.py`) on 127.0.0.1:8765 serves the main page, the stock page and the coin page, and a JSON API. Static files are sent with `Cache-Control: no-cache`, and open pages reload themselves when the code changes (the live-price replies carry a version).
 - **Request queue:**
   - Alpaca's free plan allows 200 requests a minute.
   - Every Alpaca request waits in a priority queue: the open page's main numbers and chart first, then its other cards in page order, then background work.

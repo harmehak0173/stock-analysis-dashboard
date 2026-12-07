@@ -89,7 +89,7 @@ function symChip(s) {                                      // a ticker chip in a
   const ix = INDEX_INFO[s];
   if (ix && !ix[1]) return `<span class="schip">${esc(ix[0])}</span>`;
   const tip = ix ? ` data-tip-h="${esc(ix[0])}" data-tip="${esc(`An index can't be bought; this opens ${ix[1]}, ${ix[2] || 'the fund that tracks it'}.`)}"` : '';
-  return `<a class="schip" href="${stockHref(s)}"${tip}>${esc(symLabel(s))}</a>`;
+  return `<a class="schip" href="${stockHref(s)}"${tip || ` data-about="${esc(s)}"`}>${esc(symLabel(s))}</a>`;
 }
 
 function toast(msg, ms = 2600) {
@@ -246,22 +246,53 @@ const ABOUT = {};
 function rememberAbout(rows) {
   for (const m of rows || []) if (m && m.sym && m.about) ABOUT[m.sym] = {name: m.name, about: m.about, ind: m.ind};
 }
+// Coins and market indexes have no company summary: they get these (2026-12-06). Any other ticker without a summary on
+// the page asks the server for one the first time it is hovered, so every chip in a story can show one.
+const COIN_ABOUT = {
+  BTCUSD: 'The first and largest cryptocurrency: a digital currency whose supply is capped at 21 million coins. It trades around the clock.',
+  ETHUSD: 'The coin of the Ethereum network, which runs programs (smart contracts) and carries most stablecoin and decentralized-finance activity.',
+  SOLUSD: 'The coin of Solana, a fast, low-fee blockchain used for payments, trading apps and tokens.'};
+const INDEX_ABOUT = {
+  '^GSPC': 'About 500 of the largest US companies, weighted by size: the usual measure of the US stock market.',
+  '^SPX': 'About 500 of the largest US companies, weighted by size: the usual measure of the US stock market.',
+  '^IXIC': 'Every stock listed on the Nasdaq exchange, about 3,000 companies, heavy in technology.',
+  '^NDX': 'The 100 largest non-financial companies listed on the Nasdaq.',
+  '^DJI': '30 large US companies, weighted by share price.',
+  '^RUT': 'About 2,000 smaller US companies.',
+  '^VIX': 'How much the S&P 500 is expected to swing over the next 30 days, from option prices. It rises when markets are nervous.',
+  '^TNX': 'The interest rate, in percent, on the US government\'s 10-year debt.',
+  '^GSPTSE': 'The main index of the Toronto Stock Exchange.'};
+const ABOUT_ASKED = {};
+function aboutOf(sym, label) {
+  if (COINS[sym]) return {name: COINS[sym][1], about: COIN_ABOUT[sym], ind: 'Cryptocurrency'};
+  const ix = INDEX_INFO[label] || INDEX_INFO[sym], ia = INDEX_ABOUT[label] || INDEX_ABOUT[sym];
+  if (ix && ia) return {name: ix[0], about: ia + (ix[1] ? ` An index can't be bought; this opens ${ix[1]}, the fund that tracks it.` : ''), ind: 'Market index'};
+  return ABOUT[sym];
+}
 (function hoverCard() {
   const hc = document.createElement('div');
   hc.className = 'hovercard';
   let cur = null;
   const hide = () => { hc.classList.remove('show'); cur = null; };
-  document.addEventListener('mouseover', e => {
-    const el = e.target.closest ? e.target.closest('[data-about],[data-tip]') : null;
-    if (!el || el === cur) return;
+  function show(el) {
     let html;
     if (el.dataset.tip) {                                  // plain explanations, e.g. what a measure means (2026-12-01)
       html = (el.dataset.tipH ? `<div class="hc-h"><b>${esc(el.dataset.tipH)}</b></div>` : '') + `<div class="hc-t">${esc(el.dataset.tip)}</div>`;
     } else {
-      const a = ABOUT[el.dataset.about];
-      if (!a || !a.about) return;
-      html = `<div class="hc-h"><b>${esc(el.dataset.label || el.dataset.about)}</b><span>${esc(a.name || '')}</span></div>`
-        + (a.ind ? `<div class="hc-i">${esc(a.ind)}</div>` : '') + `<div class="hc-t">${esc(a.about)}</div>`;
+      const sym = el.dataset.about, label = el.dataset.label || sym, a = aboutOf(sym, label);
+      if (!a || !a.about) {
+        if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(sym || '') || ABOUT_ASKED[sym]) return false;
+        ABOUT_ASKED[sym] = 1;                              // ask once; show it if the pointer is still there
+        api('/api/profile/' + encodeURIComponent(sym)).then(p => {
+          if (p && p.about) ABOUT[sym] = {name: p.name, about: p.about, ind: p.industry || p.category || ''};
+          if (cur === el) { if (!show(el)) hide(); }
+        }).catch(() => { if (cur === el) hide(); });
+        html = `<div class="hc-h"><b>${esc(symLabel(label))}</b></div><div class="hc-t faint">Loading what the company does…</div>`;
+      } else {
+        const head = symLabel(label);
+        html = `<div class="hc-h"><b>${esc(head)}</b><span>${esc(a.name && a.name !== head ? a.name : '')}</span></div>`
+          + (a.ind ? `<div class="hc-i">${esc(a.ind)}</div>` : '') + `<div class="hc-t">${esc(a.about)}</div>`;
+      }
     }
     if (!hc.isConnected) document.body.appendChild(hc);
     cur = el;
@@ -271,6 +302,12 @@ function rememberAbout(rows) {
     const y = r.bottom + 8 + h > window.innerHeight - 10 ? Math.max(10, r.top - h - 8) : r.bottom + 8;
     hc.style.left = Math.min(window.innerWidth - w - 10, Math.max(10, r.left)) + 'px';
     hc.style.top = y + 'px';
+    return true;
+  }
+  document.addEventListener('mouseover', e => {
+    const el = e.target.closest ? e.target.closest('[data-about],[data-tip]') : null;
+    if (!el || el === cur) return;
+    show(el);
   });
   document.addEventListener('mouseout', e => { if (cur && !(e.relatedTarget && cur.contains(e.relatedTarget))) hide(); });
   window.addEventListener('scroll', hide, true);
@@ -320,6 +357,12 @@ async function lqPoll() {
     const r = await api(`/api/quotes?symbols=${encodeURIComponent(main.join(','))}&more=${encodeURIComponent(more.join(','))}&focus=${encodeURIComponent(LQ.focus)}`);
     Object.assign(LQ.data, r.q);
     Object.assign(LQ, {session: r.session, stream: r.stream, last: Date.now()});
+    if (r.v && !LQ.v) LQ.v = r.v;                          // the dashboard's code changed since this page loaded:
+    else if (r.v && r.v !== LQ.v && !LQ.reloading) {       // reload to pick it up (2026-12-06)
+      LQ.reloading = true;
+      if (document.hidden) document.addEventListener('visibilitychange', () => location.reload(), {once: true});
+      else { toast('The dashboard was updated: reloading…', 1500); setTimeout(() => location.reload(), 1200); }
+    }
     lqApply();
     LQ.listeners.forEach(f => { try { f(r); } catch (e) { console.error(e); } });
   } catch (e) { /* the next tick tries again */ } finally { LQ.busy = false; }

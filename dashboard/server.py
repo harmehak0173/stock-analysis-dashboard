@@ -39,6 +39,7 @@ import time
 import contextvars
 from collections import deque
 import functools
+import hashlib
 import heapq
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
@@ -1294,7 +1295,8 @@ def yinfo(sym: str) -> dict:
     """The few Yahoo fields the details card uses (12-hour cache)."""
     keep = ("marketCap", "sharesOutstanding", "trailingPE", "forwardPE", "trailingEps", "forwardEps", "dividendRate",
             "beta", "averageVolume", "quoteType", "currency", "totalRevenue", "profitMargins", "bookValue",
-            "fundFamily", "totalAssets", "netExpenseRatio", "yield", "beta3Year")             # the last five: funds
+            "fundFamily", "totalAssets", "netExpenseRatio", "yield", "beta3Year",             # these five: funds
+            "firstTradeDateMilliseconds", "firstTradeDateEpochUtc")                           # when it listed
 
     def load():
         import yfinance as yf
@@ -1307,14 +1309,21 @@ def yinfo(sym: str) -> dict:
 
 
 def revenue_series(sym: str) -> dict:
+    """Quarterly revenue (the last 8), the quarters' end dates, and revenue and net income over the last 4 quarters."""
     def load():
         import yfinance as yf
-        tk, out, nxt = yf.Ticker(yahoo_sym(sym)), [], None
+        tk, out, nxt, periods, ttm_rev, ttm_ni = yf.Ticker(yahoo_sym(sym)), [], None, [], None, None
         try:
             q = tk.quarterly_income_stmt
+            if q is not None and not q.empty:
+                periods = sorted(pd.Timestamp(c).date().isoformat() for c in q.columns)
             if q is not None and "Total Revenue" in q.index:
                 s = q.loc["Total Revenue"].dropna().sort_index()
                 out = [{"period": pd.Timestamp(d).date().isoformat(), "rev": float(v)} for d, v in s.tail(8).items()]
+                if "Net Income" in q.index:                       # profit margin over the last 4 quarters (2026-12-06)
+                    both = pd.DataFrame({"r": q.loc["Total Revenue"], "n": q.loc["Net Income"]}).dropna().sort_index().tail(4)
+                    if len(both) == 4:
+                        ttm_rev, ttm_ni = float(both["r"].sum()), float(both["n"].sum())
         except Exception:
             pass
         try:
@@ -1323,11 +1332,37 @@ def revenue_series(sym: str) -> dict:
                 nxt = num(r.loc["0q", "avg"])
         except Exception:
             pass
-        return {"q": out, "next_est": nxt}
+        return {"q": out, "next_est": nxt, "periods": periods, "ttm_rev": ttm_rev, "ttm_ni": ttm_ni}
     try:
         return cache.get(("rev", sym), 12 * 3600, load)
     except Exception:
-        return {"q": [], "next_est": None}
+        return {"q": [], "next_est": None, "periods": []}
+
+
+def listed_on(sym: str) -> date | None:
+    """The day the stock first traded (Yahoo)."""
+    f = yinfo(sym)
+    ms = f.get("firstTradeDateMilliseconds") or (f.get("firstTradeDateEpochUtc") or 0) * 1000
+    try:
+        return datetime.fromtimestamp(ms / 1000, NY).date() if ms else None
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def before_listing(report_day: date, periods: list[str], listed: date | None) -> bool:
+    """True when more than a month of the reported quarter came before the stock listed (2026-12-06). The company then
+    had far fewer shares, so its earnings per share can't be compared with analysts' estimates, which use today's count:
+    Kailera (KLRA, listed 2026-04-17) reported a loss of $3,650 a share for 2026's first quarter, on 21,607 shares."""
+    if not listed:
+        return False
+    ends = [e for p in periods if (e := date.fromisoformat(p)) < report_day and (report_day - e).days <= 120]
+    if ends:
+        end = max(ends)
+    else:                                                    # no statement: the calendar quarter before the report
+        d = report_day - timedelta(days=15)
+        qm = (d.month - 1) // 3 * 3
+        end = date(d.year - 1, 12, 31) if qm == 0 else date(d.year, qm + 1, 1) - timedelta(days=1)
+    return listed > end - timedelta(days=91) + timedelta(days=30)
 
 
 @app.get("/api/details/{sym}")
@@ -1345,8 +1380,15 @@ def details(sym: str):
     prev = float(df["c"].iloc[-2] if has_today else df["c"].iloc[-1])
     past = df.iloc[:-1] if has_today else df
     asset = cache.get(("asset", sym), 24 * 3600, lambda: api.get(f"{TRADE}/assets/{sym}") or {})
-    eps = []
-    if not is_fund(sym):
+    eps, fund = [], is_fund(sym)
+    fin = dict(yinfo(sym))
+    rs = revenue_series(sym) if not fund else {"q": [], "next_est": None, "periods": []}
+    listed = listed_on(sym)
+    fin["listed"] = listed.isoformat() if listed else None
+    if not fund and not fin.get("profitMargins"):            # Yahoo gives 0.0 when it has no figure (2026-12-06):
+        r_, n_ = rs.get("ttm_rev"), rs.get("ttm_ni")        # QBTS showed 0.0% while losing far more than its revenue
+        fin["profitMargins"] = n_ / r_ if r_ and n_ is not None else None
+    if not fund:
         try:
             reps = cache.get(("ereps", sym), 6 * 3600, lambda: earnings_reports(sym))
         except Exception:
@@ -1354,15 +1396,17 @@ def details(sym: str):
         now_iso = datetime.now(NY).isoformat()
         done = sorted([r for r in reps if r.get("eps") is not None], key=lambda r: r["time"])[-8:]
         ahead = sorted([r for r in reps if r.get("eps") is None and r["time"] >= now_iso], key=lambda r: r["time"])[:1]
-        eps = [{"date": r["time"][:10], "est": r.get("est"), "eps": r.get("eps"), "surprise": r.get("surprise")} for r in done + ahead]
+        eps = [{"date": r["time"][:10], "est": r.get("est"), "eps": r.get("eps"), "surprise": r.get("surprise"),
+                "listing": r.get("eps") is not None and before_listing(date.fromisoformat(r["time"][:10]), rs.get("periods") or [], listed)}
+               for r in done + ahead]
     return clean({"sym": sym, "exchange": asset.get("exchange"), "name": asset.get("name") or name_of(sym),
                   "fractionable": asset.get("fractionable"), "today": bool(has_today),
                   "open": float(bar["o"]) if has_today else None, "high": float(bar["h"]) if has_today else None,
                   "low": float(bar["l"]) if has_today else None, "volume": float(bar["v"]) if has_today else None,
                   "prev_close": prev, "last_close": float(df["c"].iloc[-1]),
                   "avg_volume": float(past["v"].tail(30).mean()), "hi52": float(df["h"].tail(252).max()),
-                  "lo52": float(df["l"].tail(252).min()), "fund": is_fund(sym), "fin": yinfo(sym),
-                  "eps": eps, "revenue": revenue_series(sym) if not is_fund(sym) else {"q": [], "next_est": None}})
+                  "lo52": float(df["l"].tail(252).min()), "fund": fund, "fin": fin,
+                  "eps": eps, "revenue": {"q": rs.get("q") or [], "next_est": rs.get("next_est")}})
 
 
 @app.get("/api/quote/{sym}")
@@ -1788,6 +1832,7 @@ def earnings_reaction(sym: str):
 
     def vs(x, y):
         return None if x is None or y is None else x - y
+    periods, listed = revenue_series(sym).get("periods") or [], listed_on(sym)
     seen, rows, nxt = set(), [], None
     for r in sorted(reps, key=lambda x: x["time"]):
         ts = pd.Timestamp(r["time"])
@@ -1818,6 +1863,9 @@ def earnings_reaction(sym: str):
             result = "beat" if sp > 0 else "missed" if sp < 0 else "in line"
         else:
             result = None if eps is None or est is None else "beat" if eps > est else "missed" if eps < est else "in line"
+        listing = eps is not None and before_listing(d.date(), periods, listed)
+        if listing:
+            result = None                                    # a quarter mostly before the listing: not comparable
         if a < 7:
             continue
         pre, post = mv(a - 7, a), (mv(b, b + 7) if b + 7 < len(ix) else None)
@@ -1828,7 +1876,7 @@ def earnings_reaction(sym: str):
         path = [mv(a - 7, i) if i < len(ix) else None for i in pts]
         path_x = [vs(mv(a - 7, i), mv(a - 7, i, spy)) if i < len(ix) else None for i in pts]
         rows.append({"date": d.date().isoformat(), "timing": timing, "est": est, "eps": eps, "result": result,
-                     "surprise": r["surprise"], "move": mv(a, b), "from": ix[a].date().isoformat(), "to": ix[b].date().isoformat(),
+                     "listing": listing, "surprise": r["surprise"], "move": mv(a, b), "from": ix[a].date().isoformat(), "to": ix[b].date().isoformat(),
                      "pre": pre, "post": post, "pre_x": vs(pre, mv(a - 7, a, spy)),
                      "move_x": vs(mv(a, b), mv(a, b, spy)), "post_x": vs(post, mv(b, b + 7, spy) if b + 7 < len(ix) else None),
                      "before": before, "after": after, "path": path, "path_x": path_x,
@@ -2874,8 +2922,17 @@ def quotes(symbols: str = "", more: str = "", focus: str = ""):
         out[s] = {"p": q["p"], "t": q.get("t"), "src": q["src"], "prev": prev, "ext": ext,
                   "chg": (q["p"] / prev - 1) if prev else None, "p24": p24.get(s)}
     out.update(crypto_quotes(coins))
-    return {"q": out, "session": session_now(), "stream": prices.status.get("state"),
+    return {"q": out, "session": session_now(), "stream": prices.status.get("state"), "v": app_version(),
             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def app_version() -> str:
+    """Changes whenever the dashboard's code does: open pages reload themselves to pick it up (2026-12-06), so an old
+    copy of a page (a tab left open, or one the browser brings back with Back) never shows removed cards."""
+    def load():
+        files = sorted(STATIC.glob("*")) + sorted(STATIC.parent.glob("*.py"))
+        return hashlib.md5("".join(f"{p.name}:{p.stat().st_mtime_ns}" for p in files).encode()).hexdigest()[:12]
+    return cache.get(("app_version",), 10, load)
 
 
 def prewarm_watchlist(loop: int) -> None:

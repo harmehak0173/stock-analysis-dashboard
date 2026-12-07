@@ -165,7 +165,7 @@ function drawFeed() {
   $('feed').innerHTML = items.map(n => `<div class="feed-item">
     <div class="time">${when(n.time)}</div>
     <div><div class="h"><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.headline)}</a></div>
-      <div class="meta"><span class="tag">${esc(n.tag)}</span>${n.stocks.map(s => `<a class="schip" href="${stockHref(s.sym)}">${esc(s.sym)} <span class="${s.chg > 0 ? 'up' : s.chg < 0 ? 'down' : ''}">${pctTxt(s.chg)}</span></a>`).join('')}</div></div></div>`).join('')
+      <div class="meta"><span class="tag">${esc(n.tag)}</span>${n.stocks.map(s => `<a class="schip" href="${stockHref(s.sym)}" data-about="${esc(s.sym)}">${esc(symLabel(s.sym))} <span class="${s.chg > 0 ? 'up' : s.chg < 0 ? 'down' : ''}">${pctTxt(s.chg)}</span></a>`).join('')}</div></div></div>`).join('')
     || `<div class="empty">${mine && !base.length ? 'No headlines about your watchlist stocks in this window.' : 'No headlines match these filters.'}</div>`;
 }
 

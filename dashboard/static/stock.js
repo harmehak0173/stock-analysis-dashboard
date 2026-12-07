@@ -602,7 +602,9 @@ function drawReact() {
       <tr><th>Report</th><th>Result</th>${DAYS.slice(1, 8).map(d => `<th class="d">${d}</th>`).join('')}<th class="d tot">Total</th>
         <th class="d news">Reaction</th>${DAYS.slice(9).map(d => `<th class="d">${d}</th>`).join('')}<th class="d tot">Total</th></tr></thead><tbody>
       ${r.rows.map(x => `<tr><td class="num" style="white-space:nowrap">${dayYear(x.date)}<div class="why">${esc(x.timing)}</div></td>
-        <td>${x.result ? `<span class="chg ${x.result === 'beat' ? 'up' : x.result === 'missed' ? 'down' : ''}">${x.result}</span>` : '<span class="faint">—</span>'}
+        <td>${x.result ? `<span class="chg ${x.result === 'beat' ? 'up' : x.result === 'missed' ? 'down' : ''}">${x.result}</span>`
+          : x.listing ? '<span class="faint" title="The quarter came mostly before the stock listed, when the company had far fewer shares: its earnings per share can\'t be compared with the estimate">before listing</span>'
+          : '<span class="faint">—</span>'}
           ${x.surprise == null ? '' : `<div class="why">${pctTxt(x.surprise / 100)}</div>`}</td>
         ${(x.before || []).map(dcell).join('')}<td class="d tot">${x.pre == null ? '—' : chg(x.pre)}</td>
         <td class="d news">${chg(x.move)}</td>${(x.after || []).map(dcell).join('')}
@@ -916,7 +918,8 @@ function drawDetails() {
       <div><h3 class="sub-h dt-h">${d.fund ? 'Fund' : 'Financials'}</h3>${fin.join('')}</div>
       ${d.fund ? '' : '<div class="earn"><div class="earn-h"><h3 class="sub-h dt-h">Earnings</h3><div class="seg" id="earnV"></div></div><div id="earnC"></div></div>'}</div>
     <div class="note" id="dQt" style="margin-top:10px"></div>
-    <div class="note" style="margin-top:4px">Sources: Alpaca (prices, volume, exchange) and Yahoo Finance (financials, estimates, revenue).</div>`;
+    <div class="note" style="margin-top:4px">Sources: Alpaca (prices, volume, exchange) and Yahoo Finance (financials, estimates, revenue).${
+      f.listed && Date.now() - Date.parse(f.listed) < 365 * 864e5 ? ` Listed ${dayYear(f.listed)}: the 12-month figures include quarters from before the listing, when the company had far fewer shares.` : ''}</div>`;
   drawQuote(); drawEarnings();
 }
 function drawQuote() {
@@ -947,7 +950,9 @@ const svgW = () => Math.round(Math.max(320, Math.min(900, ($('earnC') && $('earn
 function epsChart(rows) {
   if (!rows.length) return '<div class="empty">No earnings history for this stock.</div>';
   const W = svgW(), H = 230, pl = 52, pr = 10, pt = 14, pb = 42;
-  const vals = rows.flatMap(r => [r.est, r.eps]).filter(v => v != null);
+  const listed = S.det && S.det.fin && S.det.fin.listed;   // quarters mostly before the listing aren't compared (2026-12-06)
+  const preWhy = `This quarter came mostly before the stock listed${listed ? ' on ' + dayYear(listed) : ''}. The company then had far fewer shares, so its earnings per share can't be compared with analysts' estimates, which use today's share count.`;
+  const vals = rows.flatMap(r => [r.est, r.listing ? null : r.eps]).filter(v => v != null);
   let lo = Math.min(...vals), hi = Math.max(...vals);
   const pad = (hi - lo) * 0.2 || Math.abs(hi) * 0.2 || 0.1; lo -= pad; hi += pad;
   const n = rows.length, X = i => pl + (i + 0.5) * (W - pl - pr) / n, Y = v => pt + (hi - v) / (hi - lo) * (H - pt - pb);
@@ -957,6 +962,11 @@ function epsChart(rows) {
   rows.forEach((r, i) => {
     const x = X(i).toFixed(1), next = r.eps == null;
     if (r.est != null) s += `<circle cx="${x}" cy="${Y(r.est).toFixed(1)}" r="6.5" class="e-est"><title>${next ? 'Next report' : 'Reported'} ${dayYear(r.date)}: estimate ${usdT(r.est)} a share</title></circle>`;
+    if (!next && r.listing) {
+      s += `<text x="${x}" y="${H - 24}" text-anchor="middle" class="ax">${monYY(r.date)}</text>
+        <text x="${x}" y="${H - 9}" text-anchor="middle" class="ax faint">before listing<title>${esc(preWhy)}</title></text>`;
+      return;
+    }
     if (!next) {
       const beat = r.est == null || r.eps >= r.est;
       s += `<circle cx="${x}" cy="${Y(r.eps).toFixed(1)}" r="6.5" class="${beat ? 'e-up' : 'e-dn'}"><title>Reported ${dayYear(r.date)}: ${usdT(r.eps)} a share`
@@ -966,11 +976,13 @@ function epsChart(rows) {
     s += next ? `<text x="${x}" y="${H - 9}" text-anchor="middle" class="ax acc">next: ${new Date(r.date + 'T12:00:00Z').toLocaleDateString('en-US', {timeZone: 'UTC', month: 'short', day: 'numeric'})}</text>`
       : r.surprise != null ? `<text x="${x}" y="${H - 9}" text-anchor="middle" class="ax ${r.surprise >= 0 ? 'upf' : 'dnf'}">${r.surprise > 0 ? '+' : ''}${r.surprise.toFixed(0)}%</text>` : '';
   });
-  const done = rows.filter(r => r.eps != null && r.est != null), beat = done.filter(r => r.eps >= r.est).length;
+  const done = rows.filter(r => r.eps != null && r.est != null && !r.listing), beat = done.filter(r => r.eps >= r.est).length;
+  const preRows = rows.filter(r => r.eps != null && r.listing), pre = preRows.length;
+  const preNote = pre ? `The ${preRows.map(r => monYY(r.date)).join(' and ')} report${pre > 1 ? 's are' : ' is'} left out: ${pre > 1 ? 'their quarters' : 'its quarter'} came mostly before the stock listed${listed ? ' on ' + dayYear(listed) : ''}, when the company had far fewer shares, so the earnings per share can't be compared with analysts' estimates. ` : '';
   return `<svg class="earnsvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Earnings per share against estimates">${s}</svg>
     <div class="e-leg"><span><i class="lg-est"></i>Wall Street's estimate</span><span><i class="lg-up"></i>Actual: met or beat</span><span><i class="lg-dn"></i>Actual: missed</span></div>
-    <div class="note">${done.length ? `Met or beat the estimate in <b>${beat} of the last ${done.length}</b> reports. ` : ''}Labels are report months; the % under each is the surprise against the estimate.
-      None of the 6 earnings rules we tested passed (our research log).</div>`;
+    <div class="note">${done.length ? `Met or beat the estimate in <b>${beat} of the last ${done.length}</b> reports${pre ? ' since the listing' : ''}. ` : ''}${preNote}Labels are report months; the % under each is the surprise against the estimate.
+      Estimates are Yahoo Finance's analyst consensus; other providers' can differ. None of the 6 earnings rules we tested passed (our research log).</div>`;
 }
 function revChart(r) {
   const q = r.q || [];
