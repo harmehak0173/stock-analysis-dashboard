@@ -60,14 +60,15 @@ WATCH_FILE = STORE / "watchlist.json"
 sys.path.insert(0, str(ROOT / "scripts"))
 from alpaca_data import _keys  # noqa: E402
 
-from .signals import CEO_CFO, FUND, OFFICER, POPULAR, classify, lean  # noqa: E402
+from .signals import CEO_CFO, FUND, OFFICER, POPULAR, lean  # noqa: E402
+from .signals import classify as _classify  # noqa: E402
+from .relevance import Names  # noqa: E402
 from .company import company_forecasts, make_profile, target_record, yahoo_analysts  # noqa: E402
 from .live import LiveNews, yahoo_symbol  # noqa: E402
 from .morenews import merge as merge_news, nasdaq_news, yahoo_news  # noqa: E402
 from .prices import LivePrices  # noqa: E402
 from . import crypto  # noqa: E402
 from .crypto import BY_SHORT, COINS  # noqa: E402
-from .optionsdata import implied_vol, iv_history, iv_verdict, monthly_strikes, scan_unusual  # noqa: E402
 
 NY = ZoneInfo("America/New_York")
 DATA = "https://data.alpaca.markets"
@@ -328,6 +329,29 @@ def name_of(sym: str) -> str:
 
 def is_fund(sym: str) -> bool:
     return sym in INDEXES or bool(FUND.search(name_of(sym)))
+
+
+# Which stocks a headline is about (2026-12-06; dashboard/relevance.py): a tagged stock keeps a story only if the
+# headline names it. Every list of headlines goes through classify() below: the main page, live news, stock pages, the
+# lean score and the coins' headlines. Coins and index tags are kept as tagged; funds on stories about funds or the market.
+def names_index() -> Names:
+    a = assets()
+    return cache.get(("names_idx", len(a)), 12 * 3600, lambda: Names({s: v.get("name") or "" for s, v in a.items()}))
+
+
+FUND_NEWS = re.compile(r"(?i)\b(ETFs?|index|indexes|S&P|Nasdaq|Dow|Russell|small[- ]caps?|leveraged|inverse)\b")
+
+
+def classify(n: dict) -> dict:
+    """signals.classify, keeping only the stocks the headline names. A fund keeps a story about ETFs, indexes or the
+    market ("3 Leveraged ETFs ...", "Nasdaq ..."), not one Yahoo merely tagged it on ("Biotech Stocks Open December
+    Strong", "... Into a Sports-Team Fund")."""
+    c = _classify(n)
+    h = c.get("headline") or ""
+    market = bool(FUND_NEWS.search(h))
+    c["symbols"] = names_index().keep(h, c.get("symbols") or [],
+                                      lambda s: s in COINS or s.startswith("^") or (market and is_fund(s)))
+    return c
 
 
 def calendar() -> list[tuple[date, datetime]]:
@@ -742,8 +766,8 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 # Endpoints that take a symbol in their path. A symbol no US exchange lists (a Yahoo index like ^GSPC, a private
 # company like OPAI.PVT) gets one clean 404 here instead of each endpoint failing on Alpaca's 400 (2026-12-01).
-SYM_API = re.compile(r"^/api/(?:stock|term|options|ivrank|news|bars|details|quote|insiders|odds|earnreact|holders|signal"
-                     r"|fundamentals|profile|analysts)/([^/]+)$")
+SYM_API = re.compile(r"^/api/(?:stock|term|news|bars|details|quote|insiders|odds|earnreact|holders|signal"
+                     r"|profile|analysts)/([^/]+)$")
 
 
 @app.middleware("http")
@@ -851,7 +875,7 @@ def build_overview(days: int) -> dict:
     losers = sorted((m for m in stocks if m["chg"] < -0.0005), key=lambda m: m["chg"])[:12]
 
     news_syms = sorted(set(POPULAR) | set(watch) | {m["sym"] for m in gainers + losers})
-    items = [classify(n) for n in fetch_news(news_syms, w["since"], days)]     # Benzinga: what the lean score uses
+    items = [c for n in fetch_news(news_syms, w["since"], days) if (c := classify(n))["symbols"]]   # what the lean score uses
     # More stories for the stocks people look at: Yahoo's latest for the watchlist and the window's biggest movers
     # (added 2026-12-01; Benzinga had 1 TSLA headline in the 24 hours Yahoo had 65).
     extra_syms = list(dict.fromkeys(watch + [m["sym"] for m in gainers[:8] + losers[:8]]))[:30]
@@ -861,8 +885,9 @@ def build_overview(days: int) -> dict:
     for s, got in zip(extra_syms, io_pool.map(lambda s: yahoo_cached(s), extra_syms)):     # stories tagged with the stock
         extra += [dict(x, _slice=newest) for x in got if (x.get("created_at") or "") >= since_s and s in (x.get("symbols") or [])]
     have = {re.sub(r"[^a-z0-9]+", " ", n["headline"].lower()).strip()[:80] for n in items}
-    items_all = items + [dict(classify(x), source=x.get("source")) for x in merge_news(extra)
-                         if re.sub(r"[^a-z0-9]+", " ", x["headline"].lower()).strip()[:80] not in have]
+    items_all = items + [c for x in merge_news(extra)
+                         if re.sub(r"[^a-z0-9]+", " ", x["headline"].lower()).strip()[:80] not in have
+                         and (c := dict(classify(x), source=x.get("source")))["symbols"]]   # no stock named: not shown
     items_all.sort(key=lambda n: n.get("time") or "", reverse=True)
 
     cand = {m["sym"]: m for m in stocks if m["sym"] in set(POPULAR) | set(watch) | {x["sym"] for x in gainers + losers}}
@@ -876,11 +901,15 @@ def build_overview(days: int) -> dict:
     down = [dict(cand[s], **leans[s]) for s in sorted(scored, key=lambda s: (leans[s]["score"], -leans[s]["neg"], s))
             if leans[s]["score"] <= -2][:10]
 
+    # The Headlines card: the biggest stories ("main"), plus every story about the watchlist ("w") for its Watchlist view.
+    picked, wset = spread([n for n in items_all if n["big"] or n["tone"]], 120 if days <= 7 else 200), set(watch)
+    ids = {id(n) for n in picked}
+    mine = [n for n in items_all if id(n) not in ids and wset & set(n["symbols"])][:300]
     feed = []
-    for n in spread([n for n in items_all if n["big"] or n["tone"]], 120 if days <= 7 else 200):
-        n = dict(n)
-        n["stocks"] = [{"sym": s, "chg": ms[s]["chg"]} for s in n["symbols"] if s in ms][:4]
-        feed.append(n)
+    for n in sorted(picked + mine, key=lambda n: n.get("time") or "", reverse=True):
+        x = dict(n, main=id(n) in ids, w=bool(wset & set(n["symbols"])))
+        x["stocks"] = [{"sym": s, "chg": ms[s]["chg"]} for s in n["symbols"] if s in ms][:4]
+        feed.append(x)
 
     wl = []
     for s in watch:
@@ -1095,334 +1124,6 @@ def term(sym: str):
     return out
 
 
-# ----------------------------------------------------------------------------- option chain (2026-12-01)
-# Option chains. Alpaca's free options
-# feed (indicative prices) gives bid/ask, last trade, the day's volume, implied volatility and the Greeks per contract;
-# its contract list adds open interest (as of the last report). One expiry at a time, strikes within 15% of the price.
-def option_expiries(sym: str, spot: float) -> list[str]:
-    def load():
-        today = datetime.now(NY).date()
-        out, token = set(), None
-        for _ in range(5):
-            q = {"underlying_symbols": sym, "expiration_date_gte": today.isoformat(),
-                 "expiration_date_lte": (today + timedelta(days=270)).isoformat(), "strike_price_gte": round(spot * 0.9, 2),
-                 "strike_price_lte": round(spot * 1.1, 2), "type": "call", "limit": 1000}
-            if token:
-                q["page_token"] = token
-            js = api.get(f"{TRADE}/options/contracts", q) or {}
-            out |= {c["expiration_date"] for c in js.get("option_contracts", [])}
-            token = js.get("next_page_token")
-            if not token:
-                break
-        return sorted(out)
-    return cache.get(("oexp", sym), 6 * 3600, load)
-
-
-def _occ(s: str) -> tuple[float, str]:
-    """OCC option symbol -> (strike, "C"/"P"): TSLA261218C00420000 is the Dec 18 2026 $420 call."""
-    return int(s[-8:]) / 1000, s[-9]
-
-
-@app.get("/api/options/{sym}")
-@priority(1.2)
-def options_chain(sym: str, exp: str = "", span: float = 0.15):
-    """Calls and puts for one expiry (default: the one closest to 30 days out) within 15% of the price (`span`, up to
-    40%: the strategy calculator asks wider for deep in-the-money calls), with what the options price in. Prices are
-    Alpaca's free indicative feed: close to, not exactly, the exchanges' quotes."""
-    sym = sym.strip().upper()
-    q = prices.prices([sym]).get(sym)
-    df = daily_bars([sym]).get(sym)
-    spot = q["p"] if q else (float(df["c"].iloc[-1]) if df is not None and len(df) else None)
-    if not spot:
-        raise HTTPException(404, f"No price for {sym}")
-    exps = option_expiries(sym, spot)
-    today = datetime.now(NY).date()
-    if not exps:
-        return {"sym": sym, "spot": spot, "expiries": [], "rows": [], "note": "No listed options for this symbol."}
-    if exp not in exps:
-        exp = min(exps, key=lambda e: abs((date.fromisoformat(e) - today).days - 30))
-    span = min(max(span, 0.05), 0.40)
-    lo, hi = round(spot * (1 - span), 2), round(spot * (1 + span), 2)
-
-    def load_snaps():
-        out, token = {}, None
-        for _ in range(4):
-            qq = {"expiration_date": exp, "strike_price_gte": lo, "strike_price_lte": hi, "limit": 1000}
-            if token:
-                qq["page_token"] = token
-            js = api.get(f"{DATA}/v1beta1/options/snapshots/{sym}", qq) or {}
-            out.update(js.get("snapshots") or {})
-            token = js.get("next_page_token")
-            if not token:
-                break
-        return out
-
-    def load_oi():
-        out, token = {}, None
-        for _ in range(4):
-            qq = {"underlying_symbols": sym, "expiration_date": exp, "strike_price_gte": lo, "strike_price_lte": hi, "limit": 1000}
-            if token:
-                qq["page_token"] = token
-            js = api.get(f"{TRADE}/options/contracts", qq) or {}
-            for c in js.get("option_contracts", []):
-                out[c["symbol"]] = (int(float(c["open_interest"])) if c.get("open_interest") else None, c.get("open_interest_date"))
-            token = js.get("next_page_token")
-            if not token:
-                break
-        return out
-    snap_job = io_pool.submit(lambda: cache.get(("osnap", sym, exp, span), 30, load_snaps))
-    oi = cache.get(("ooi", sym, exp, span), 6 * 3600, load_oi)
-    snaps = snap_job.result()
-    by_k: dict[float, dict] = {}
-    oi_date = None
-    for s, sn in snaps.items():
-        k, cp = _occ(s)
-        qt, tr, g, bar = sn.get("latestQuote") or {}, sn.get("latestTrade") or {}, sn.get("greeks") or {}, sn.get("dailyBar") or {}
-        pc = num((sn.get("prevDailyBar") or {}).get("c"))
-        bid, ask = num(qt.get("bp")), num(qt.get("ap"))
-        mid = (bid + ask) / 2 if bid and ask else (num(tr.get("p")) or None)
-        o = oi.get(s, (None, None))
-        oi_date = oi_date or o[1]
-        by_k.setdefault(k, {"k": k})["c" if cp == "C" else "p"] = {
-            "sym": s, "bid": bid, "ask": ask, "mid": mid, "last": num(tr.get("p")), "iv": num(sn.get("impliedVolatility")),
-            "delta": num(g.get("delta")), "gamma": num(g.get("gamma")), "theta": num(g.get("theta")), "vega": num(g.get("vega")),
-            "vol": int(bar.get("v") or 0) if bar.get("t", "")[:10] >= (today - timedelta(days=4)).isoformat() else 0, "oi": o[0],
-            "prev": pc, "chg": (mid / pc - 1) if (mid and pc) else None}
-    rows = [by_k[k] for k in sorted(by_k)]
-    atm = min((r for r in rows if r.get("c", {}).get("mid") and r.get("p", {}).get("mid")), key=lambda r: abs(r["k"] - spot), default=None)
-    straddle = (atm["c"]["mid"] + atm["p"]["mid"]) if atm else None
-    cv = sum((r.get("c") or {}).get("vol") or 0 for r in rows)
-    pv = sum((r.get("p") or {}).get("vol") or 0 for r in rows)
-    coi = sum((r.get("c") or {}).get("oi") or 0 for r in rows)
-    poi = sum((r.get("p") or {}).get("oi") or 0 for r in rows)
-    days = (date.fromisoformat(exp) - today).days
-    return clean({"sym": sym, "spot": spot, "spot_src": q["src"] if q else "close", "exp": exp, "days": days,
-                  "expiries": [e for e in exps if e >= today.isoformat()][:40], "later": [e for e in exps if e >= today.isoformat()][40:],
-                  "rows": rows,
-                  "atm": atm["k"] if atm else None, "straddle": straddle, "em": straddle / spot if straddle else None,
-                  "call_vol": cv, "put_vol": pv, "call_oi": coi, "put_oi": poi, "oi_date": oi_date,
-                  "rate": 0.04, "updated": datetime.now(NY).isoformat()})
-
-
-# ----------------------------------------------------------------------------- is it cheap? implied volatility history
-# (2026-12-01) Weekly at-the-money ~30-day implied volatility since February 2024, rebuilt from Alpaca's historical
-# option prices (dashboard/optionsdata.py); kept in data/news/cache/ivhist/ and rebuilt every 3 days.
-IVDIR = DISK / "ivhist"
-_iv_busy: set = set()
-
-
-def raw_closes(sym: str) -> dict:
-    """Completed daily closes since 2024 in the prices of each day (not split-adjusted), to match the strikes of the time."""
-    def load():
-        out, token = {}, None
-        end = iso(datetime.now(timezone.utc) - timedelta(minutes=16))
-        today = datetime.now(NY).date()
-        while True:
-            q = {"symbols": sym, "timeframe": "1Day", "start": "2024-01-01T00:00:00Z", "end": end, "limit": 10000,
-                 "adjustment": "raw", "feed": "sip"}
-            if token:
-                q["page_token"] = token
-            js = api.get(f"{DATA}/v2/stocks/bars", q) or {}
-            for r in (js.get("bars") or {}).get(sym, []):
-                d = pd.Timestamp(r["t"]).tz_convert(NY).date()
-                if d < today:
-                    out[d] = float(r["c"])
-            token = js.get("next_page_token")
-            if not token:
-                return out
-    return cache.get(("rawc", sym), 6 * 3600, load)
-
-
-def iv_build(sym: str) -> dict:
-    sf = IVDIR / f"{sym}_strikes.json"
-    try:
-        memo = json.loads(sf.read_text(encoding="utf-8"))
-    except Exception:
-        memo = {}
-    today = datetime.now(NY).date()
-
-    def strikes_of(y, m):
-        key = f"{y}-{m:02d}"
-        if key in memo:
-            return tuple(memo[key]) if memo[key] else None
-        got = monthly_strikes(sym, y, m, api.get)
-        if date(y, m, 22) <= today:                          # an expired monthly expiry never changes: keep it
-            memo[key] = list(got) if got else None
-        return got
-    hist = iv_history(sym, raw_closes(sym), api.get, strikes_of)
-    IVDIR.mkdir(parents=True, exist_ok=True)
-    sf.write_text(json.dumps(memo), encoding="utf-8")
-    out = {"sym": sym, "built": today.isoformat(), "hist": hist}
-    (IVDIR / f"{sym}.json").write_text(json.dumps(out), encoding="utf-8")
-    return out
-
-
-def iv_today(sym: str, spot: float) -> float | None:
-    """Today's ~30-day at-the-money implied volatility measured like the weekly history: the monthly expiry 18-52 days
-    out nearest to 30 days, the strike nearest the price, implied volatility from the call's and put's middle prices."""
-    today = datetime.now(NY).date()
-    best = None
-    for dm in range(0, 3):
-        y, m = today.year + (today.month - 1 + dm) // 12, (today.month - 1 + dm) % 12 + 1
-        got = cache.get(("mstr", sym, y, m), 12 * 3600, lambda y=y, m=m: monthly_strikes(sym, y, m, api.get))
-        if not got:
-            continue
-        exp = date.fromisoformat(got[0])
-        gap = (exp - today).days
-        if 18 <= gap <= 52 and (best is None or abs(gap - 30) < abs(best[1] - 30)):
-            best = (exp, gap)
-    if not best:
-        return None
-    js = api.get(f"{DATA}/v1beta1/options/snapshots/{sym}", {"expiration_date": best[0].isoformat(),
-                 "strike_price_gte": round(spot * 0.97, 2), "strike_price_lte": round(spot * 1.03, 2), "limit": 200}) or {}
-    snaps = js.get("snapshots") or {}
-    if not snaps:
-        return None
-    k = min({int(s[-8:]) / 1000 for s in snaps}, key=lambda x: abs(x - spot))
-    ivs = []
-    for s, sn in snaps.items():
-        if int(s[-8:]) / 1000 != k:
-            continue
-        q = sn.get("latestQuote") or {}
-        if q.get("bp") and q.get("ap"):
-            v = implied_vol(s[-9], (q["bp"] + q["ap"]) / 2, spot, k, best[1] / 365)
-            if v:
-                ivs.append(v)
-    return sum(ivs) / len(ivs) if ivs else None
-
-
-@app.get("/api/ivrank/{sym}")
-@priority(1.3)
-def ivrank(sym: str):
-    """Are this stock's options cheap or expensive against their own past year? Today's ~30-day at-the-money implied
-    volatility vs the weekly history, plus how much the stock has actually moved over the last month."""
-    sym = sym.strip().upper()
-    try:
-        saved = json.loads((IVDIR / f"{sym}.json").read_text(encoding="utf-8"))
-    except Exception:
-        saved = None
-    fresh = bool(saved) and (datetime.now(NY).date() - date.fromisoformat(saved["built"])).days < 3
-    if not fresh:
-        if BG.get():                                         # keep_warm: build now, in the background thread
-            saved = iv_build(sym)
-            fresh = True
-        elif sym not in _iv_busy:
-            _iv_busy.add(sym)
-
-            def run():
-                PRIO.set(1.3)
-                try:
-                    iv_build(sym)
-                except Exception:
-                    pass
-                finally:
-                    _iv_busy.discard(sym)
-            threading.Thread(target=run, daemon=True).start()
-        if not saved:
-            return {"sym": sym, "building": True}
-    df = daily_bars([sym]).get(sym)
-    spot = float(df["c"].iloc[-1]) if df is not None and len(df) else None
-    live = prices.prices([sym]).get(sym)
-    spot = (live or {}).get("p") or spot
-    iv_now = (cache.get(("ivnow", sym), 600, lambda: iv_today(sym, spot)) if spot else None) or (month_iv(sym, spot) if spot else None)
-    hv = None
-    if df is not None and len(df) > 22:
-        lr = np.log(df["c"] / df["c"].shift(1)).dropna().tail(21)
-        hv = float(lr.std() * math.sqrt(252))
-    return clean({"sym": sym, "building": not fresh, "built": saved["built"], "hist": saved["hist"],
-                  **iv_verdict(saved["hist"], iv_now, hv)})
-
-
-# ----------------------------------------------------------------------------- unusual options activity (2026-12-01)
-_uoa = {"busy": False, "lock": threading.Lock()}
-
-
-def oi_today(sym: str, lo: float, hi: float, horizon: int) -> dict:
-    """Open interest per contract (as of the last report), once a day per stock."""
-    today = datetime.now(NY).date()
-
-    def load():
-        out, token = {}, None
-        for _ in range(8):
-            q = {"underlying_symbols": sym, "expiration_date_gte": (today + timedelta(days=7)).isoformat(),
-                 "expiration_date_lte": (today + timedelta(days=horizon)).isoformat(), "strike_price_gte": lo,
-                 "strike_price_lte": hi, "limit": 1000}
-            if token:
-                q["page_token"] = token
-            js = api.get(f"{TRADE}/options/contracts", q) or {}
-            for c in js.get("option_contracts", []):
-                if c.get("open_interest") not in (None, ""):
-                    out[c["symbol"]] = int(float(c["open_interest"]))
-            token = js.get("next_page_token")
-            if not token:
-                break
-        return out
-    return cache.get(("oi_scan", sym, today), 20 * 3600, load)
-
-
-def unusual_scan() -> dict:
-    """Scan the watchlist, the index funds, the popular names and the day's movers: 2-4 requests a stock, background."""
-    BG.set(True)
-    hit = cache.d.get(("overview", 1))
-    movers = [m["sym"] for m in (hit[1].get("gainers", [])[:8] + hit[1].get("losers", [])[:8])] if hit else []
-    names = [s for s in dict.fromkeys(load_watch_stocks() + INDEXES + POPULAR + movers)]
-    px = prices.prices(names)
-    rows, done = [], 0
-    for s in names:
-        spot = (px.get(s) or {}).get("p")
-        if not spot:
-            continue
-        try:
-            rows += scan_unusual(s, float(spot), api.get, oi_today)
-            done += 1
-        except Exception:
-            continue
-    rows.sort(key=lambda r: -r["premium"])
-    out = {"asof": datetime.now(NY).isoformat(), "names": done, "rows": rows[:400], "session": session_now()}
-    with cache.lock:
-        cache.d[("unusual",)] = (time.time(), out)
-    _disk_save("unusual.json", out)
-    return out
-
-
-def unusual_due() -> bool:
-    hit = cache.d.get(("unusual",)) or _disk_load("unusual.json")
-    age = time.time() - hit[0] if hit else 1e9
-    s = session_now()
-    return (s == "open" and age > 20 * 60) or (s in ("post", "pause", "overnight", "closed") and age > 6 * 3600)
-
-
-def start_unusual_scan() -> None:
-    with _uoa["lock"]:
-        if _uoa["busy"]:
-            return
-        _uoa["busy"] = True
-
-    def run():
-        try:
-            unusual_scan()
-        except Exception:
-            pass
-        finally:
-            _uoa["busy"] = False
-    threading.Thread(target=run, daemon=True).start()
-
-
-@app.get("/api/unusual")
-@priority(1.4)
-def unusual():
-    """The latest scan of unusual options activity (served at once; a new scan runs in the background when due)."""
-    hit = cache.d.get(("unusual",))
-    if hit is None and (hit := _disk_load("unusual.json")) is not None:
-        with cache.lock:
-            hit = cache.d.setdefault(("unusual",), hit)
-    if hit is None or unusual_due():
-        start_unusual_scan()
-    if hit is None:
-        return {"scanning": True, "rows": [], "names": 0}
-    return dict(hit[1], age_s=int(time.time() - hit[0]), scanning=_uoa["busy"])
-
-
 def yahoo_cached(sym: str) -> list[dict]:
     try:
         return cache.get(("ynews", sym), 180, lambda: yahoo_news(yahoo_sym(sym)))
@@ -1460,11 +1161,14 @@ def stock_news(sym: str, days: int = 30):
     for n in merge_news(*got):
         if (n.get("created_at") or "") < since_s:
             continue
-        tags = n.get("symbols") or []                        # only stories about this stock (2026-12-02): tagged with it, or
-        if sym not in tags and (tags or not re.search(rf"\b{re.escape(sym)}\b", n.get("headline") or "")):
-            continue                                         # naming it when the source gave no tags
-        if fund and not re.search(rf"\b{re.escape(sym)}\b|\bETF\b|\bfund\b", n["headline"], re.I):
-            continue                                         # fund tickers collide with foreign listings (QQQ = Questcorp Mining)
+        tags = n.get("symbols") or []
+        if fund:                                             # a fund: tagged with it or naming it, as an ETF or fund
+            if sym not in tags and (tags or not re.search(rf"\b{re.escape(sym)}\b", n.get("headline") or "")):
+                continue
+            if not re.search(rf"\b{re.escape(sym)}\b|\bETF\b|\bfund\b", n["headline"], re.I):
+                continue                                     # fund tickers collide with foreign listings (QQQ = Questcorp Mining)
+        elif not names_index().names_it(n.get("headline") or "", sym):
+            continue                                         # a stock: only headlines that name it (2026-12-06)
         c = classify(n)
         c["symbols"] = [s for s in c.get("symbols") or [] if s in known or s in INDEX_ETF]   # no private (.PVT), foreign
         c["source"] = "Benzinga" if (n.get("source") or "").lower() == "benzinga" and not n.get("via") else n.get("source")
@@ -2545,115 +2249,6 @@ def signal_for(sym: str):
     return {"kind": "none", "sym": sym}                   # the page shows no card for these (2026-12-01)
 
 
-# ----------------------------------------------------------------------------- valuation, buybacks and short interest (facts + test verdicts)
-FUND_FILE = ROOT / "data" / "odds" / "fundamentals.json"
-SI_FILE = ROOT / "data" / "odds" / "short_interest.json"
-FINRA_API = "https://api.finra.org/data/group/otcMarket/name/consolidatedShortInterest"
-FINRA_HEAD = {"User-Agent": "StockAnalysisDashboard/1.0", "Accept": "application/json", "Content-Type": "application/json"}
-
-
-def json_file(path: Path):
-    stamp = path.stat().st_mtime if path.exists() else 0
-    return cache.get(("jf", str(path), stamp), 24 * 3600, lambda: json.loads(path.read_text(encoding="utf-8")) if stamp else None)
-
-
-def finra_short(sym: str) -> dict | None:
-    """The two latest FINRA short-interest reports for one stock (published ~7 business days after settlement)."""
-    def load():
-        r = requests.get("https://api.finra.org/partitions/group/otcMarket/name/consolidatedShortInterest",
-                         headers={"User-Agent": FINRA_HEAD["User-Agent"], "Accept": "application/json"}, timeout=30)
-        r.raise_for_status()
-        dates = sorted({v for p in r.json()["availablePartitions"] for v in p["partitions"]})[-2:]
-        rows = []
-        for d in dates:
-            body = {"limit": 5, "fields": ["settlementDate", "currentShortPositionQuantity", "previousShortPositionQuantity",
-                                           "averageDailyVolumeQuantity", "daysToCoverQuantity", "changePercent"],
-                    "compareFilters": [{"fieldName": "settlementDate", "fieldValue": d, "compareType": "EQUAL"},
-                                       {"fieldName": "symbolCode", "fieldValue": sym, "compareType": "EQUAL"}]}
-            x = requests.post(FINRA_API, json=body, headers=FINRA_HEAD, timeout=30)
-            if x.status_code == 200 and x.text.strip():
-                rows += x.json()
-        return rows
-    try:
-        rows = cache.get(("finra", sym), 12 * 3600, load)
-    except Exception:
-        return None
-    if not rows:
-        return None
-    last = max(rows, key=lambda r: r["settlementDate"])
-    return {"date": last["settlementDate"], "short": num(last.get("currentShortPositionQuantity")),
-            "prev": num(last.get("previousShortPositionQuantity")), "adv": num(last.get("averageDailyVolumeQuantity")),
-            "dtc": num(last.get("daysToCoverQuantity")), "chg": (num(last.get("changePercent")) or 0) / 100}
-
-
-def tenth(values: list[float], v: float) -> int:
-    return min(10, 1 + int(10 * sum(1 for w in values if w < v) / len(values))) if values else 0
-
-
-def live_valuation(sym: str) -> dict:
-    """P/E, P/B and P/S as brokers show them: today's price with the last 12 months' earnings per share and sales and the
-    latest book value per share (Yahoo), as yields like the filing-based figures (E/P, B/P, S/P). Added 2026-12-01: the
-    user saw a P/E of 190 for AMD here while their broker showed about 98; the old figure used the last fiscal year's
-    earnings at the month-end price (what the 2017-2026 test needed, not what a broker shows)."""
-    y = yinfo(sym)
-    q = prices.prices([sym]).get(sym)
-    px = q["p"] if q else None
-    if not px:
-        df = daily_bars([sym]).get(sym)
-        px = float(df["c"].iloc[-1]) if df is not None and len(df) else None
-    out = {}
-    if not px:
-        return out
-    eps, bv, rev, sh = num(y.get("trailingEps")), num(y.get("bookValue")), num(y.get("totalRevenue")), num(y.get("sharesOutstanding"))
-    if eps is not None:
-        out["ep"] = eps / px
-    if bv:
-        out["bp"] = bv / px
-    if rev and sh:
-        out["sp"] = rev / (sh * px)
-    return out
-
-
-@app.get("/api/fundamentals/{sym}")
-@priority(1.3)
-def fundamentals(sym: str):
-    """Valuation, profitability, buybacks and short interest for one stock, each with its tenth among liquid US stocks and
-    what the 2017-2026 tests found (scripts/fundamentals_test.py, scripts/short_interest_test.py)."""
-    sym = sym.strip().upper()
-    F, SI = json_file(FUND_FILE), json_file(SI_FILE)
-    out = {"sym": sym, "fund": None, "si": None}
-    if F:
-        cur = F.get("current", {})
-        x = cur.get(sym)
-        vals = {}
-        if x:
-            for k, v in x.items():
-                if v is not None:
-                    vals[k] = {"value": v, "tenth": tenth([c[k] for c in cur.values() if c.get(k) is not None], v)}
-        try:
-            for k, v in live_valuation(sym).items():           # today's price, last 12 months (ranked against the others)
-                vals[k] = {"value": v, "tenth": tenth([c[k] for c in cur.values() if c.get(k) is not None], v), "live": True}
-        except Exception:
-            pass
-        out["fund"] = {"as_of": F.get("as_of"), "values": vals, "n": len(cur),
-                       "tests": {k: {"label": t["label"], "buy": t.get("buy"), "avoid": t.get("avoid")} for k, t in F["tests"].items()},
-                       "passed": F.get("passed", [])}
-    s = finra_short(sym)
-    if s or SI:
-        dtc_all = [v for v in ((SI or {}).get("latest", {}).get("dtc", {}) or {}).values() if v is not None]
-        if s and s.get("dtc") is not None and s["dtc"] < 999 and dtc_all:
-            s["tenth"] = tenth(dtc_all, s["dtc"])
-        try:
-            h = holders(sym)
-            if s and h.get("shares_out"):
-                s["pct"] = s["short"] / h["shares_out"]
-        except Exception:
-            pass
-        out["si"] = {"now": s, "tests": (SI or {}).get("tests"), "passed": (SI or {}).get("passed", []),
-                     "from": (SI or {}).get("from"), "to": (SI or {}).get("to")}
-    return clean(out)
-
-
 # ----------------------------------------------------------------------------- what each company does (2026-11-27)
 # A short summary of what each company does: Yahoo's business description,
 # cut to a sentence or two (dashboard/company.py), saved in data/news/profiles.json and refreshed every 30 days.
@@ -3289,7 +2884,7 @@ def prewarm_watchlist(loop: int) -> None:
     if not w:
         return
     for s in dict.fromkeys(w[(loop * 3 + k) % len(w)] for k in range(3)):
-        for fn in (stock, analysts, details, earnings_reaction, signal_for, holders, fundamentals, term, profile, ivrank):
+        for fn in (stock, analysts, details, earnings_reaction, signal_for, holders, term, profile):
             try:
                 fn(s, LAST_DAYS[0]) if fn is stock else fn(s)
             except Exception:
@@ -3346,11 +2941,6 @@ def keep_warm():
                 pass
         try:
             prewarm_watchlist(loop)
-        except Exception:
-            pass
-        try:
-            if unusual_due():
-                start_unusual_scan()
         except Exception:
             pass
         try:                                                  # company summaries: main page first, then the live-news names

@@ -23,7 +23,6 @@ $('mode').onclick = e => {
   drawMode();
   liveScopeFor(S.mode);
   load();
-  if (!isCrypto() && !S.uoa) loadUnusual();
 };
 
 timeframe($('tf'), () => load());
@@ -35,6 +34,15 @@ searchBox($('add'), $('adds'), async sym => {
   catch (e) { toast(e.message, 4000); }
 });
 $('fq').addEventListener('input', e => { S.q = e.target.value.toLowerCase(); drawFeed(); });
+// All stories, or only those about the watchlist (2026-12-06); the choice is remembered
+S.scope = localStorageGet('feedScope') === 'watch' ? 'watch' : 'all';
+$('feedScope').innerHTML = [['all', 'All stocks'], ['watch', 'Watchlist']].map(([k, l]) =>
+  `<button data-k="${k}" class="${k === S.scope ? 'on' : ''}">${l}</button>`).join('');
+$('feedScope').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  S.scope = b.dataset.k; localStorageSet('feedScope', S.scope);
+  $('feedScope').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); drawFeed();
+};
 
 $('tagF').innerHTML = TAGS.map(t => `<button class="fchip ${t === 'All' ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('');
 $('tagF').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tag = b.dataset.t;
@@ -147,16 +155,18 @@ function drawMovers(id, rows) {
 function drawFeed() {
   const d = S.d; if (!d) return;
   const cut = Date.parse(d.news_from) > Date.parse(d.since) + 864e5;
-  $('feedSub').textContent = `${TF_WORDS[d.days]} since ${when(d.since)} ET · ${d.feed.length} biggest of ${d.news_count} scanned`
-    + (cut ? ` · the news archive starts ${when(d.news_from)}` : '');
-  const items = d.feed.filter(n => (S.tag === 'All' || n.tag === S.tag)
+  const wset = new Set(d.watch.map(m => m.sym)), mine = S.scope === 'watch';
+  const base = d.feed.filter(n => mine ? (n.w ?? n.symbols.some(s => wset.has(s))) : n.main !== false);
+  $('feedSub').textContent = (mine ? `${base.length} about your watchlist · ` : '') + `${TF_WORDS[d.days]} since ${when(d.since)} ET`
+    + (mine ? '' : ` · ${base.length} biggest of ${d.news_count} scanned`) + (cut ? ` · the news archive starts ${when(d.news_from)}` : '');
+  const items = base.filter(n => (S.tag === 'All' || n.tag === S.tag)
     && (S.tone === 'all' || (S.tone === 'p' ? n.tone > 0 : n.tone < 0))
     && (!S.q || n.headline.toLowerCase().includes(S.q) || n.symbols.join(' ').toLowerCase().includes(S.q)));
   $('feed').innerHTML = items.map(n => `<div class="feed-item">
     <div class="time">${when(n.time)}</div>
     <div><div class="h"><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.headline)}</a></div>
       <div class="meta"><span class="tag">${esc(n.tag)}</span>${n.stocks.map(s => `<a class="schip" href="${stockHref(s.sym)}">${esc(s.sym)} <span class="${s.chg > 0 ? 'up' : s.chg < 0 ? 'down' : ''}">${pctTxt(s.chg)}</span></a>`).join('')}</div></div></div>`).join('')
-    || '<div class="empty">No headlines match these filters.</div>';
+    || `<div class="empty">${mine && !base.length ? 'No headlines about your watchlist stocks in this window.' : 'No headlines match these filters.'}</div>`;
 }
 
 function drawEarn() {
@@ -440,53 +450,6 @@ setInterval(() => {
   livePoll();
 }, 3000);
 livePoll();
-
-// ---------------------------------------------------------------- unusual options activity (2026-12-01)
-// Contracts trading at least twice their open interest with real money behind them, from a background scan of the
-// watchlist, the index funds, the popular names and the day's movers (every ~20 minutes while the market is open).
-const UOA_F = [['all', 'All', 'Every unusual contract from the latest scan.'], ['C', 'Calls', 'Only calls: the right to buy, usually a bet or hedge on the price rising.'],
-  ['P', 'Puts', 'Only puts: the right to sell, usually a bet or hedge on the price falling.'], ['watch', 'My watchlist', 'Only stocks on your watchlist.'],
-  ['big', '$5M+', 'Only contracts with $5 million or more of premium today.']];
-S.uoaF = 'all';
-$('uoaF').innerHTML = UOA_F.map(([k, l, t]) => `<button class="fchip ${k === 'all' ? 'on' : ''}" data-k="${k}" data-tip-h="${l}" data-tip="${esc(t)}">${l}</button>`).join('');
-$('uoaT').tHead.innerHTML = '<tr>' + [['Stock'], ['Contract'], ['Days left', 'r'], ['Volume today', 'r'], ['Open interest', 'r'], ['× open int.', 'r'],
-  ['Premium', 'r'], ['Strike vs price', 'r'], ['IV', 'r'], ['Last trade', 'r']].map(([l, c]) => tipTh(l, c)).join('') + '</tr>';
-$('uoaT').closest('.card').querySelector('h2').innerHTML = tipSpan('Unusual options activity', TIPS['Unusual options activity']);
-$('uoaF').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.uoaF = b.dataset.k;
-  $('uoaF').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); drawUnusual(); };
-async function loadUnusual() {
-  try {
-    S.uoa = await api('/api/unusual'); drawUnusual();
-    if (S.uoa.scanning && !S.uoa.rows.length) setTimeout(loadUnusual, 20000);
-  } catch (e) { $('uoaB').innerHTML = `<tr><td colspan="10" class="empty err">Couldn't load: ${esc(e.message)}</td></tr>`; }
-}
-function drawUnusual() {
-  const d = S.uoa; if (!d) return;
-  const watch = new Set(((S.d && S.d.watch) || []).map(m => m.sym));
-  const at = d.asof ? new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}).format(new Date(d.asof)) : '';
-  $('uoaSub').textContent = d.scanning && !d.rows.length ? 'Scanning the options market (about 2 minutes)…'
-    : `${d.rows.length} contracts trading 2×+ their open interest, $500K+ premium ($2M+ for index funds), 7+ days to expiry · ${d.names} stocks scanned ${at} ET${d.scanning ? ' · updating…' : ''}`;
-  const f = S.uoaF;
-  const rows = d.rows.filter(r => f === 'all' || r.cp === f || (f === 'watch' && watch.has(r.sym)) || (f === 'big' && r.premium >= 5e6));
-  $('uoaB').innerHTML = rows.map(r => `<tr>
-    <td data-about="${esc(r.sym)}"><span class="sym">${symLink(r.sym)}</span>${watch.has(r.sym) ? ' <span class="faint" title="On your watchlist">★</span>' : ''}</td>
-    <td><span class="chg ${r.cp === 'C' ? 'up' : 'down'}">${esc(expLabel(r.exp, r.k, r.cp))}</span></td>
-    <td class="r num" data-v="${r.dte}">${r.dte}</td>
-    <td class="r num" data-v="${r.vol}">${r.vol.toLocaleString()}</td>
-    <td class="r num" data-v="${r.oi}">${r.oi.toLocaleString()}</td>
-    <td class="r num" data-v="${r.ratio}">${r.ratio >= 10 ? r.ratio.toFixed(0) : r.ratio.toFixed(1)}×</td>
-    <td class="r num" data-v="${r.premium}">${kmb(r.premium)}</td>
-    <td class="r" data-v="${r.otm}">${moneyness(r)}</td>
-    <td class="r num" data-v="${r.iv ?? ''}">${r.iv == null ? '—' : (r.iv * 100).toFixed(0) + '%'}</td>
-    <td class="r num">${r.last_trade ? when(r.last_trade + 'Z') : '—'}</td></tr>`).join('')
-    || `<tr><td colspan="10" class="empty">${d.scanning ? 'Scanning…' : 'No unusual contracts match this filter.'}</td></tr>`;
-  $('uoaNote').textContent = "Shown as information, not a tested signal: volume can't tell a buy from a sell, and much of it is hedging, "
-    + 'spreads and market makers. Premium = contracts × average price × 100. Source: Alpaca\'s free options feed (volume, prices) and its '
-    + 'contract list (open interest as of the last report).';
-  const tb = $('uoaT'); if (!tb._s) { sortable(tb); tb._s = 1; }
-}
-if (!isCrypto()) loadUnusual();
-setInterval(() => { if (!document.hidden && !isCrypto()) loadUnusual(); }, 5 * 60e3);
 
 // ---------------------------------------------------------------- crypto view (2026-12-03)
 // Bitcoin, Ether and Solana: live prices from Alpaca's crypto data (real time, around the clock), each coin's change over

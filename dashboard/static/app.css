@@ -403,27 +403,6 @@ table.t tbody tr:hover { background: var(--panel2); }
 @media (max-width: 900px) { .seg.ind { order: 9; margin: 6px 0 0; } }
 .warn-x { color: var(--warn); cursor: default; margin-left: 4px; }
 
-/* ===================================================================== options card (2026-12-01) */
-.sel { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 12.5px; }
-.opt-wrap { overflow-x: auto; }
-table.opt th { position: static; text-align: right; padding: 6px 8px; }
-table.opt td { padding: 5px 8px; font-size: 12px; text-align: right; }
-table.opt .k { text-align: center; font-weight: 700; background: var(--panel2); color: var(--ink); min-width: 64px; }
-table.opt th.oc-h { text-align: center; letter-spacing: .5px; border-bottom: 0; }
-table.opt td.itm { background: color-mix(in srgb, var(--panel2) 70%, transparent); }
-table.opt td.px { cursor: pointer; font-weight: 600; color: var(--ink); }
-table.opt td.px:hover { outline: 1px solid var(--accent); outline-offset: -1px; }
-table.opt td.picked { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accentbg); }
-table.opt tr.spotrow td { text-align: center; font-size: 11px; font-weight: 600; color: var(--accent); background: var(--accentbg); padding: 3px; }
-table.opt tbody tr:hover td { background: var(--panel2); }
-.opt-calc { border-top: 1px solid var(--line); }
-.opt-calc .pay { max-width: 100%; height: auto; margin-top: 14px; display: block; }
-.iv-box { border-bottom: 1px solid var(--line); }
-.ivchart { max-width: 100%; height: auto; display: block; margin-top: 10px; }
-.ivband { display: inline-block; width: 14px; height: 9px; background: var(--accentbg); border-radius: 2px; vertical-align: -1px; }
-.ins-win { margin-top: 8px; font-size: 12.5px; }
-table.t th { cursor: pointer; } table.t th[data-asc="1"]::after { content: " ▲"; font-size: 8px; } table.t th[data-asc="0"]::after { content: " ▼"; font-size: 8px; }
-
 /* ===================================================================== Stock-page additions (2026-12-01) */
 /* chart tools */
 .stock-top { align-items: stretch; }
@@ -490,11 +469,6 @@ table.t th { cursor: pointer; } table.t th[data-asc="1"]::after { content: " ▲
 .wl-p [data-lc] { font-size: 11.5px; }
 
 /* option chain: one side at a time */
-table.opt tr.orow { cursor: pointer; }
-table.opt tr.itm td { background: color-mix(in srgb, var(--panel2) 70%, transparent); }
-table.opt tr.picked td { background: var(--accentbg); }
-table.opt td.b { font-weight: 700; color: var(--ink); }
-table.opt th[title] { cursor: default; }
 @media (max-width: 700px) { .dt-cols, .dt-cols.fund { grid-template-columns: 1fr; } .dd-menu { width: 260px; } }
 
 /* ===================================================================== design system (2026-12-01)
@@ -543,7 +517,7 @@ body { font-family: var(--font); font-size: 13px; line-height: 1.4; letter-spaci
 .card-h .sub { font-size: 12px; color: var(--muted); }
 
 /* sentence case everywhere; no letter-spacing */
-.sym, .tape a b, .wl-s b, .hero .sym, .schip .ex, table.opt th.oc-h { letter-spacing: 0; }
+.sym, .tape a b, .wl-s b, .hero .sym, .schip .ex { letter-spacing: 0; }
 .kpi .l, .odds-top .l, .tile .t, .sub-h, .tag, .livebadge, .lv .lt .src, .feed-item .time .src, .hc-i, table.t th {
   text-transform: none; letter-spacing: 0; }
 .kpi .l, .odds-top .l { font-size: 12px; font-weight: 500; color: var(--muted); }
@@ -589,29 +563,6 @@ table.t tbody tr:hover, .wl-r:hover, .lv:hover, .lean-row:hover { background: va
 .idx-note { margin-top: 10px; font-size: 13px; }            /* index -> fund note, unlisted symbols (2026-12-01) */
 .idx-note a { color: var(--accent); }
 
-/* ===================================================================== strategy calculator (2026-12-02) */
-.sc-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
-.sc-ctl label { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; font-weight: 600; }
-.sc-desc { margin-top: 10px; font-size: 12.5px; }
-.sc-warn { margin-top: 6px; color: var(--warn); }
-.sc-qty { width: 64px; }
-.sc-px { width: 82px; text-align: right; }
-.sc-px.custom { border-color: var(--accent); }
-.sc-legs-wrap { overflow-x: auto; }
-.sc-legs td, .sc-legs th { white-space: nowrap; vertical-align: middle; }
-.sc-legs .sel { padding: 3px 6px; }
-.sc-net td { font-weight: 600; border-top: 1px solid var(--line2); }
-.sc-greeks { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 12px; color: var(--muted); font-size: 12.5px; }
-.sc-greeks b { color: var(--ink); font-variant-numeric: tabular-nums; }
-.sc-day { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; }
-.sc-day b { color: var(--ink); min-width: 180px; font-weight: 600; }
-.sc-day input[type=range] { flex: 1; max-width: 420px; accent-color: var(--accent); }
-.sc-chart { position: relative; margin-top: 8px; }
-.sc-chart svg { display: block; max-width: 100%; height: auto; }
-.sc-tip { position: absolute; pointer-events: none; z-index: 5; min-width: 200px; background: var(--panel); border: 1px solid var(--line2);
-  border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: var(--shadow); }
-.sc-tip .row { display: flex; justify-content: space-between; gap: 16px; line-height: 1.7; }
-.sc-tip i { display: inline-block; width: 10px; height: 2px; margin-right: 6px; vertical-align: middle; }
 body.unlisted .wrap > :not(:first-child), body.unlisted #px, body.unlisted #pxchg, body.unlisted #watch, body.unlisted #about { display: none; }
 #holdKind button .faint { font-weight: 400; margin-left: 2px; }
 .paths.one { grid-template-columns: 1fr; }

@@ -383,29 +383,12 @@ function topBadge(b) {                                       // copy the header'
 function lsJSON(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
 function lsSaveJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 
-// option contract labels for the unusual-activity lists (2026-12-01)
-const expLabel = (e, k, cp) => `${new Date(e + 'T12:00:00-05:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric'})} $${k % 1 ? k.toFixed(2) : k} ${cp === 'C' ? 'call' : 'put'}`;
-const moneyness = r => r.otm >= 0 ? `${(r.otm * 100).toFixed(1)}% out of the money` : `${(-r.otm * 100).toFixed(1)}% in the money`;
-
 // ---------------------------------------------------------------- plain-English explanations shown on hover (2026-12-01)
 // Any element with data-tip (and data-tip-h for a heading) opens the hover card above; tipSpan() makes a label with one.
 const TIPS = {
   'watchT:24 hours': 'The latest price against the price 24 hours earlier, counting pre-market, after-hours and overnight trades. Over a weekend it compares with Friday evening\'s last trade.',
   'coinT:24 hours': 'The latest price against the price 24 hours earlier. Coins trade around the clock.',
-  'Unusual options activity': 'Option contracts trading far more than usual: volume at least twice the open interest, at least $500K of premium ($2M for index funds), 7 or more days to expiry and at most 5% in the money. Scanned about every 20 minutes while the market is open. Shown as information, not a tested signal: volume can\'t tell a buy from a sell.',
-  'Stock': 'The company or fund whose options traded. Hover a ticker for what the company does.',
-  'Contract': 'The option: its expiry date, its strike price, and call or put. A call is the right to buy 100 shares at the strike until expiry; a put is the right to sell 100 shares at the strike.',
-  'Days left': 'Calendar days until the option expires.',
-  'Volume today': 'Contracts traded in the latest session. One contract covers 100 shares.',
-  'Volume': 'Contracts traded in the latest session. One contract covers 100 shares.',
-  'Open interest': 'Contracts already open at the last count (reported once a day, before today\'s trading).',
-  'Open int.': 'Open interest: contracts already open at the last count (reported once a day, before today\'s trading).',
-  'OI': 'Open interest: contracts already open at the last count (reported once a day, before today\'s trading).',
-  '× open int.': 'Today\'s volume divided by open interest. At 2× or more, far more contracts traded today than were open before, so new positions are probably being opened.',
-  'Premium': 'The money paid for the contracts traded today: contracts × average price × 100 shares.',
-  'Strike vs price': 'How far the strike is from the stock\'s price. "Out of the money": the option would be worth nothing if it expired now. "In the money": it already has value.',
-  'IV': 'Implied volatility: the yearly swing the option\'s price assumes. Higher means the market expects bigger moves, and the option costs more.',
-  'Last trade': 'When this contract last traded, Eastern time.',
+  'Stock': 'The company or fund. Hover a ticker for what the company does.',
   'Horizon': 'How far ahead: about 1 week, 1 month or 3 months.',
   'Expiry': 'The option expiry used for that horizon.',
   'Implied vol': 'Implied volatility of the at-the-money options for that expiry: the yearly swing their prices assume.',

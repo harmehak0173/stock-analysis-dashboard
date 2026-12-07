@@ -19,8 +19,6 @@
 !/data/odds/
 /data/odds/*
 !/data/odds/earnings_drift.json
-!/data/odds/fundamentals.json
-!/data/odds/short_interest.json
 
 !/docs/
 

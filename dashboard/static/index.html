@@ -76,7 +76,8 @@
   <div class="grid-main stocks-only">
     <section class="card">
       <div class="card-h"><h2>Headlines</h2><span class="sub" id="feedSub"></span><div class="spacer"></div>
-        <div class="search"><span class="ico">⌕</span><input id="fq" placeholder="Filter headlines…" style="width:200px"></div></div>
+        <div class="seg" id="feedScope" title="All the stories, or only those about your watchlist"></div>
+        <div class="search"><span class="ico">⌕</span><input id="fq" placeholder="Filter headlines or a ticker…" style="width:200px"></div></div>
       <div class="filters" id="tagF"></div>
       <div class="filters" id="toneF" style="padding-top:2px"></div>
       <div class="scroll" id="feed"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
@@ -113,15 +114,6 @@
     <div class="card-b pad note" id="insNote"></div>
   </section>
 
-  <section class="card stocks-only">
-    <div class="card-h"><h2>Unusual options activity</h2><span class="sub" id="uoaSub"></span><div class="spacer"></div>
-      <div class="filters" id="uoaF" style="padding:0"></div></div>
-    <div class="card-b scroll"><table class="t" id="uoaT"><thead><tr>
-      <th>Stock</th><th>Contract</th><th class="r">Days left</th><th class="r">Volume today</th><th class="r">Open interest</th>
-      <th class="r">× open int.</th><th class="r">Premium</th><th class="r">Strike vs price</th><th class="r">IV</th><th class="r">Last trade</th>
-    </tr></thead><tbody id="uoaB"><tr><td colspan="10"><div class="skel"></div></td></tr></tbody></table></div>
-    <div class="card-b pad note" id="uoaNote"></div>
-  </section>
 </div>
 
 <script src="/static/common.js"></script>

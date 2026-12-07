@@ -89,42 +89,12 @@
     </section>
   </div>
 
-  <section class="card" id="optCard">
-    <div class="card-h"><h2>Options</h2><span class="sub" id="optSub">Option chain · click a contract to open it in the strategy calculator below</span>
-      <div class="spacer"></div><div class="seg" id="optView" title="Calls, puts, or both side by side"></div><select class="sel" id="optExp" title="Expiry date"></select><button class="icon-btn" id="optRef" title="Refresh prices">↻</button></div>
-    <div class="card-b pad" id="optSum"><span class="faint">Loads when you scroll here.</span></div>
-    <div class="card-b pad iv-box" id="ivBox"></div>
-    <div class="card-b opt-wrap"><table class="t opt" id="optT"><thead id="optH"></thead><tbody id="optB"></tbody></table></div>
-    <div class="card-b pad" id="optMore"></div>
-    <div class="card-b pad" id="uoaBox" hidden></div>
-    <div class="card-b pad note" id="optNote"></div>
-  </section>
-
-  <section class="card" id="scCard">
-    <div class="card-h"><h2>Strategy calculator</h2><span class="sub" id="scSub">What an options strategy could make or lose, priced from today's quotes</span></div>
-    <div class="card-b pad" id="scCtl"><span class="faint">Loads when you scroll here.</span></div>
-    <div class="card-b sc-legs-wrap" id="scLegs"></div>
-    <div class="card-b pad" id="scTiles"></div>
-    <div class="card-b pad sc-chart-wrap" id="scChartBox"></div>
-    <div class="card-b pad" id="scTable"></div>
-    <div class="card-b pad note" id="scNote"></div>
-  </section>
-
   <section class="card">
     <div class="card-h"><h2>Insider trades</h2><span class="sub">Last 2 years · every SEC Form 4 transaction</span><div class="spacer"></div>
       <div class="seg" id="insKind"></div></div>
     <div class="card-b pad" id="insSum"><div class="skel"></div></div>
     <div class="card-b scroll"><table class="t" id="insTS"><thead><tr><th>Filed</th><th>Insider</th><th>Title</th><th>Transaction</th>
       <th class="r">Price</th><th class="r">Shares</th><th class="r">Value</th><th class="r">Owned after</th></tr></thead><tbody id="insB"></tbody></table></div>
-  </section>
-
-  <section class="card">
-    <div class="card-h"><h2>Valuation, buybacks and short interest</h2><span class="sub" id="fundSub">SEC filings and FINRA short interest</span></div>
-    <div class="card-b"><table class="t" id="fundT"><thead><tr><th><span class="tip" data-tip-h="Measure" data-tip="What is measured. Hover any measure below for what it means.">Measure</span></th>
-      <th class="r"><span class="tip" id="fundTipV" data-tip-h="Value" data-tip="This stock's figure. P/E, price/book and price/sales use today's price; the rest come from SEC filings and FINRA's short-interest reports.">Value</span></th>
-      <th class="r"><span class="tip" id="fundTipT" data-tip-h="Tenth" data-tip="Where this stock ranks among liquid US stocks, in tenths from 1 to 10. The line under each number says which end is 10.">Tenth</span></th></tr></thead>
-      <tbody id="fundB"><tr><td colspan="3"><div class="skel"></div></td></tr></tbody></table></div>
-    <div class="card-b pad note" id="fundNote"></div>
   </section>
 
   <section class="card">
