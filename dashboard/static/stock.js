@@ -770,7 +770,16 @@ function targetBar(d) {
     <div class="tb-leg"><span>Lowest target ${money(d.low)}</span><span><i class="dotpx"></i>Price now ${money(d.price)}</span>
       <span><i class="dotmean"></i>Average target ${money(d.mean)}</span><span>Highest target ${money(d.high)}</span></div>`;
 }
-const ratingWord = d => (d.rating && d.rating.split(' - ')[1]) || (d.key ? d.key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '—');
+const ratingWord = d => (d.rating && d.rating.split(' - ')[1])
+  || (d.key && d.key !== 'none' ? d.key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '—');
+// When Yahoo gives no average rating (its key is "none", as for QBTS), it is worked out from this month's ratings
+// on the same 1-5 scale and Yahoo's labels (2026-12-07).
+function countRating(r) {
+  const w = {strongBuy: 1, buy: 2, hold: 3, sell: 4, strongSell: 5}, n = Object.keys(w).reduce((a, k) => a + (r[k] || 0), 0);
+  if (!n) return null;
+  const s = Object.keys(w).reduce((a, k) => a + w[k] * (r[k] || 0), 0) / n;
+  return {score: s, n, word: s < 1.5 ? 'Strong Buy' : s < 2.5 ? 'Buy' : s < 3.5 ? 'Hold' : s < 4.5 ? 'Sell' : 'Strong Sell'};
+}
 const usd = x => x == null ? '—' : '$' + x.toFixed(2);
 function callCell(c) {
   const cls = c.action === 'Upgrade' ? 'up' : c.action === 'Downgrade' ? 'down' : 'muted';
@@ -788,6 +797,7 @@ async function loadAnalysts() {
   }
   const up = x => (x && d.price ? x / d.price - 1 : null), parts = [];
   const R = (d.ratings || []).find(r => r.period === '0m') || (d.ratings || [])[0] || {};
+  const own = !d.score && ratingWord(d) === '—' ? countRating(R) : null;   // no Yahoo average: from this month's counts
   if (d.mean && d.price) {
     const u = up(d.mean);
     parts.push(`<div class="odds-top">
@@ -795,8 +805,9 @@ async function loadAnalysts() {
         <div class="s"><b class="${u >= 0 ? 'up' : 'down'}">${pctTxt(u)}</b> from ${money(d.price)} now · median ${money(d.median)}</div></div>
       <div class="tile"><div class="l">Range of targets</div><div class="big num" style="font-size:21px">${money(d.low)} – ${money(d.high)}</div>
         <div class="s">${d.n || '—'} analysts with a target</div></div>
-      <div class="tile"><div class="l">Average rating</div><div class="big" style="font-size:21px">${esc(ratingWord(d))}</div>
-        <div class="s">${d.score ? d.score.toFixed(1) + ' on a scale of 1 (strong buy) to 5 (strong sell)' : ''}</div></div>
+      <div class="tile"><div class="l">Average rating</div><div class="big" style="font-size:21px">${esc(own ? own.word : ratingWord(d))}</div>
+        <div class="s">${d.score ? d.score.toFixed(1) + ' on a scale of 1 (strong buy) to 5 (strong sell)'
+          : own ? `${own.score.toFixed(1)} on a scale of 1 (strong buy) to 5 (strong sell), from this month's ${own.n} ratings: Yahoo gives no average` : ''}</div></div>
       <div class="tile"><div class="l">Ratings this month</div>${ratingBar(R)}</div></div>${targetBar(d)}`);
   } else parts.push('<div class="note">Yahoo Finance has no analyst price targets for this stock.</div>');
 
@@ -848,7 +859,11 @@ async function loadAnalysts() {
   parts.push(`<div class="note" style="margin-top:12px">Targets and ratings are analysts' opinions about the next 12 months, shown as information:
     this dashboard hasn't tested them as a buy/sell signal, and the record above is for ${esc(SYM)} alone (a stock that rose a lot makes past targets look
     too low; one that fell makes them look too high). Sources: Yahoo Finance (targets, ratings, estimates, each firm's calls), Alpaca's split-adjusted
-    prices (the record), Benzinga headlines via Alpaca since ${dayYear(d.news_from)} (company forecasts). Updated ${when(d.updated)} ET.</div>`);
+    prices (the record), Benzinga headlines via Alpaca since ${dayYear(d.news_from)} (company forecasts). Updated ${when(d.updated)} ET.
+    Other sites can show different figures: they count different analysts (with a target or with a rating, this month or the last three),
+    read them on different days, and label the average their own way. Here "Strong Buy" means Yahoo's average score is under 1.5; some sites
+    say "Strong Buy" whenever most ratings are buys. Yahoo's average rating and its monthly counts come from different data sets, so they
+    can disagree.</div>`);
   $('an').innerHTML = parts.join('');
 }
 
