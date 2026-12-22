@@ -1,6 +1,6 @@
 // Main dashboard page.
 const S = {d: null, moves: {}, tag: 'All', tone: 'all', q: ''};
-const TAGS = ['All', 'Deal', 'Probe / legal', 'Leadership', 'Analyst', 'Results / guidance', 'Rules / approvals', 'Other'];
+const TAGS = ['All', 'Price move', 'Analyst', 'Results / guidance', 'Deal', 'Business', 'Probe / legal', 'Rules / approvals', 'Leadership', 'Insiders / funds', 'Opinion'];
 const $ = id => document.getElementById(id);
 
 // Stocks or crypto (2026-12-03): one page, two views. The choice is kept in this browser and in the address (?mode=crypto).

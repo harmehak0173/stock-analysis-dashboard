@@ -23,7 +23,7 @@ Definitions used on the page:
     downgrades and price-target changes (+/-2 at most). The three trend signals it also had (price vs
     50-day average, 50-day vs 200-day, 3-month return) were removed on 2026-11-24:
     over 2017-2026 they did not predict returns (scripts/lean_backtest.py, scripts/odds_research.py).
-    The headline part didn't either in its shorter test (May-Nov 2026).
+    The headline part didn't either in its shorter test (May-Dec 2026).
 """
 
 from __future__ import annotations
@@ -61,9 +61,10 @@ WATCH_FILE = STORE / "watchlist.json"
 sys.path.insert(0, str(ROOT / "scripts"))
 from alpaca_data import _keys  # noqa: E402
 
-from .signals import CEO_CFO, FUND, OFFICER, POPULAR, lean  # noqa: E402
+from .signals import CEO_CFO, FUND, OFFICER, POPULAR, lean, tone_of  # noqa: E402
 from .signals import classify as _classify  # noqa: E402
 from .relevance import Names  # noqa: E402
+from .headlines import tones  # noqa: E402
 from .company import company_forecasts, make_profile, target_record, yahoo_analysts  # noqa: E402
 from .live import LiveNews, yahoo_symbol  # noqa: E402
 from .morenews import merge as merge_news, nasdaq_news, yahoo_news  # noqa: E402
@@ -352,6 +353,11 @@ def classify(n: dict) -> dict:
     market = bool(FUND_NEWS.search(h))
     c["symbols"] = names_index().keep(h, c.get("symbols") or [],
                                       lambda s: s in COINS or s.startswith("^") or (market and is_fund(s)))
+    own = [s for s in c["symbols"] if not s.startswith("^")]
+    c["tones"] = tones(h, own, names_index().names_it)             # each company's own reading, when they differ
+    if c["tones"] and (len(own) == 1 or not any(c["tones"].values())):
+        c["tone"] = c["tones"][own[0]]
+        c["analyst"] = c["tone"] if c["analyst"] else 0
     return c
 
 
@@ -1172,6 +1178,7 @@ def stock_news(sym: str, days: int = 30):
             continue                                         # a stock: only headlines that name it (2026-12-06)
         c = classify(n)
         c["symbols"] = [s for s in c.get("symbols") or [] if s in known or s in INDEX_ETF]   # no private (.PVT), foreign
+        c["tone"] = tone_of(c, sym)
         c["source"] = "Benzinga" if (n.get("source") or "").lower() == "benzinga" and not n.get("via") else n.get("source")
         c["via"], c["approx"], c["video"] = n.get("via") or "Alpaca", bool(n.get("approx")), bool(n.get("video"))
         out.append(c)

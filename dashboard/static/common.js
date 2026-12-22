@@ -450,7 +450,7 @@ Object.assign(TIPS, {
   "loseT:Expected move": "The move option prices imply over the window chosen at the top, up or down, and the price range that gives.",
   "earnT:Expected move": "The move option prices imply from now until the first options expiry after the report, up or down.",
   "earnT:Date": "The day the company reports its results.",
-  "Lean": "Headline tone plus analyst upgrades, downgrades and target changes over the window, from −4 (all negative) to +4 (all positive). It describes the news: tested May to November 2026, it did not predict moves. Funds are not scored.",
+  "Lean": "Headline tone plus analyst upgrades, downgrades and target changes over the window, from −4 (all negative) to +4 (all positive). It describes the news: tested May to December 2026, it did not predict moves. Funds are not scored.",
   "Latest headline": "The newest headline about this stock in the window. Click it to read the story.",
   "Avg daily $ traded": "The average dollar value traded each day over the last 20 sessions: how easy the stock is to buy and sell.",
   "Who traded (biggest first)": "The insiders who traded, largest first, with their titles: + is what they bought, − what they sold. Dir = director, 10% = owns 10% or more of the company.",

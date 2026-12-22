@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const SYM = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '').toUpperCase();
 const RANGES = [['1D', 'Today'], ['5D', '5 days'], ['1M', '1 month'], ['6M', '6 months'], ['1Y', '1 year'], ['5Y', '5 years']];
-const TAGS = ['All', 'Deal', 'Probe / legal', 'Leadership', 'Analyst', 'Results / guidance', 'Rules / approvals', 'Other'];
+const TAGS = ['All', 'Price move', 'Analyst', 'Results / guidance', 'Deal', 'Business', 'Probe / legal', 'Rules / approvals', 'Leadership', 'Insiders / funds', 'Opinion'];
 const S = {info: null, tag: 'All', range: localStorageGet('range') || '1Y', daily: null};
 document.title = SYM + ' · Stock Analysis Dashboard';
 $('home').href = '/?mode=stocks&days=' + getDays();
@@ -297,7 +297,7 @@ async function loadInfo() {
   $('lean').innerHTML = d.fund ? '<div class="note">Funds are not scored: the lean is meant for single companies.</div>'
     : `<div style="display:flex;gap:12px;align-items:center">${scoreBadge(d.lean.score, d.lean.why)}<div class="note">on a scale from −4 (all negative) to +4 (all positive)</div></div>
        ${leanParts(d.lean, w)}
-       <div class="note" style="margin-top:10px">Headline tone (up to ±2) plus analyst upgrades, downgrades and price-target changes (up to ±2). It describes the news, not the future: tested May–Nov 2026, it did not predict moves. The trend signals (50-day and 200-day averages, 3-month return) were taken out on 24 Nov 2026 because they did not predict anything over 2017–2026.</div>`;
+       <div class="note" style="margin-top:10px">Headline tone (up to ±2) plus analyst upgrades, downgrades and price-target changes (up to ±2). It describes the news, not the future: tested May–Dec 2026, it did not predict moves. The trend signals (50-day and 200-day averages, 3-month return) were taken out on 24 Nov 2026 because they did not predict anything over 2017–2026.</div>`;
   lqSet(S.wl || [], [], d.sym); lqApply(); lqPoll();
   if (d.earnings_pending && !S.earnRetry) { S.earnRetry = 1; setTimeout(() => loadInfo(), 8000); }   // Yahoo was slow: ask again
 }
@@ -308,7 +308,7 @@ function leanParts(L, w) {
   const pts = v => `<b class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}</b>`;
   const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const parts = `<div class="lean-parts">
-      <div>${tipSpan('Headline tone', "Each headline whose wording reads positive counts +1 and negative −1; the total counts up to ±2. Headlines count when they name this stock and at most two others.")}
+      <div>${tipSpan('Headline tone', "Each headline that reports good news for this company counts +1 and bad news −1; the total counts up to ±2. Opinion pieces, questions and routine announcements count 0. Headlines count when they name this stock and at most two others.")}
         ${pts(L.tone_pts)} <span class="faint">from ${pl(L.news_pos, 'positive headline', 'positive headlines')} and ${pl(L.news_neg, 'negative', 'negative')}${Math.abs(L.news_pos - L.news_neg) > 2 ? ', capped at ±2' : ''}</span></div>
       <div>${tipSpan('Analyst calls', 'Upgrades and price-target raises count +1, downgrades and cuts −1; the total counts up to ±2.')}
         ${pts(L.analyst_pts)} <span class="faint">from ${pl(L.raises, 'raise or upgrade', 'raises or upgrades')} and ${pl(L.cuts, 'cut or downgrade', 'cuts or downgrades')}${Math.abs(L.raises - L.cuts) > 2 ? ', capped at ±2' : ''}</span></div></div>`;

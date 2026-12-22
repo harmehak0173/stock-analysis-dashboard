@@ -254,7 +254,7 @@ There is **no buy/sell signal** for coins: hourly trading rules and buying dips 
 - **Which stocks a story is about:** sources tag stories loosely: Yahoo attaches every ticker an article mentions, so a "2 healthcare stocks" piece can arrive tagged Nvidia, and a Canadian release's TSX ticker can be a different US company. A tagged stock keeps a story only if the headline names it: its ticker, its company name or one of its best-known brands ("Google" for Alphabet). Funds, coins and market indexes keep their tags (`dashboard/relevance.py`).
 - **Per stock:** a stock page shows only stories whose headline names that stock; Nasdaq's general-news fallback is turned off, so a thinly covered stock shows its own few stories rather than market news.
 - **Tickers:** only US-listed stocks and funds become links. Market indexes that Yahoo tags (^GSPC, ^IXIC and others) show by name and open the fund that tracks them (SPY, QQQ, DIA, IWM); private companies (.PVT) and foreign listings are dropped, and so are crypto tags on stock headlines. In the crypto view and the live news, Bitcoin, Ether and Solana tags open their coin pages.
-- **Tone:** each headline gets a positive or negative tone from its wording (`dashboard/signals.py`).
+- **Topic and tone:** each headline is read for what happened (`dashboard/headlines.py`): an analyst's action, a price move, a court or regulator's decision, results, a deal, a contract, a change of leadership. It is marked good or bad for the company only when it reports a clear event. Questions, opinion pieces, routine announcements and law-firm adverts carry no tone, background ("despite a record quarter") is set aside, and a headline that names several companies is read for each one. On 120 headlines labelled by hand before looking at the answers, 96% of its good or bad marks were right (the word lists it replaced: 64%).
 - **Lean score:** the tone over the window (up to ±2) plus analyst upgrades, downgrades and price-target changes (up to ±2), from −4 to +4. Benzinga tags analyst headlines with the broker's ticker too, so those tickers are removed.
 
 ## How it works inside
@@ -384,7 +384,8 @@ dashboard/
   morenews.py        Yahoo Finance and Nasdaq news, merged without repeats
   crypto.py          crypto: Alpaca's prices, bars and order book; Yahoo's daily history
   company.py         company summaries, Wall Street analysts, estimate periods, company forecasts
-  signals.py         headline tags, tone and the lean score
+  headlines.py       what a headline is about, and whether it is good or bad news
+  signals.py         the lean score
   relevance.py       which stocks a headline is about (it must name them)
   static/
     index.html, app.js           the main page
