@@ -1138,10 +1138,16 @@ def yahoo_cached(sym: str) -> list[dict]:
         return []
 
 
+NASDAQ_REST = [0.0]                                          # after a failure, no waiting for Nasdaq.com until this time
+
+
 def nasdaq_cached(sym: str) -> list[dict]:
+    if time.time() < NASDAQ_REST[0]:
+        return []
     try:
         return cache.get(("nnews", sym), 600, lambda: nasdaq_news(sym))
     except Exception:
+        NASDAQ_REST[0] = time.time() + 300
         return []
 
 
