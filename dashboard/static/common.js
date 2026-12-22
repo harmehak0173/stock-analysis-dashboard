@@ -49,9 +49,13 @@ function chg(x, d = 1) {
   const c = x > 0 ? 'up' : x < 0 ? 'down' : '';
   return `<span class="chg ${c}">${pctTxt(x, d)}</span>`;
 }
-function emCell(m) {
+// The range an expected move gives around a price. Over a long window it can be 100% or more, and a price can't fall below zero.
+const emRange = (p, em) => em < 1 ? `${money(p * (1 - em))} – ${money(p * (1 + em))}` : `up to ${money(p * (1 + em))}`;
+const emEdge = (p, em, side) => side > 0 ? `top of range ${money(p * (1 + em))}` : em < 1 ? `bottom of range ${money(p * (1 - em))}` : 'no lower limit';
+// With a symbol, lqApply() keeps the range around the latest price; the close (m.price) is only the start.
+function emCell(m, sym) {
   if (!m) return '<span class="faint">—</span>';
-  return `<span class="em">±${(m.em * 100).toFixed(1)}%</span><div class="rng">${money(m.lo)} – ${money(m.hi)}</div>`;
+  return `<span class="em">±${(m.em * 100).toFixed(1)}%</span><div class="rng"${sym ? ` data-er="${esc(sym)}" data-move="${m.em}"` : ''}>${emRange(m.price, m.em)}</div>`;
 }
 function compact(x) {
   if (x == null) return '—';
@@ -344,6 +348,11 @@ function lqApply(root) {
   r.querySelectorAll('[data-lw]').forEach(el => {
     const q = LQ.data[el.dataset.lw], ref = +el.dataset.ref; if (q && ref > 0) el.innerHTML = chg(q.p / ref - 1, +(el.dataset.nd || 1));
   });
+  r.querySelectorAll('[data-er]').forEach(el => {                 // the expected range moves with the price
+    const q = LQ.data[el.dataset.er], em = +el.dataset.move, side = +el.dataset.side; if (!q || !(em > 0)) return;
+    const txt = side ? emEdge(q.p, em, side) : emRange(q.p, em);
+    if (el.textContent !== txt) el.textContent = txt;
+  });
   r.querySelectorAll('[data-l24]').forEach(el => {                // the change over the last 24 hours (2026-12-04)
     const q = LQ.data[el.dataset.l24];
     if (q && q.p24 > 0) { el.innerHTML = chg(q.p / q.p24 - 1, +(el.dataset.nd || 2)); el.dataset.v = q.p / q.p24 - 1; }
@@ -435,7 +444,7 @@ const TIPS = {
   'Horizon': 'How far ahead: about 1 week, 1 month or 3 months.',
   'Expiry': 'The option expiry used for that horizon.',
   'Implied vol': 'Implied volatility of the at-the-money options for that expiry: the yearly swing their prices assume.',
-  'Expected move': 'The average size of the move option prices imply by that expiry, up or down (implied volatility × √time × 0.8, the usual straddle rule of thumb). The range under it is today\'s price plus and minus that move.',
+  'Expected move': 'The average size of the move option prices imply by that expiry, up or down (implied volatility × √time × 0.8, the usual straddle rule of thumb). The range under it is the latest price plus and minus that move.',
 };
 const tipSpan = (label, tip) => tip ? `<span class="tip" data-tip-h="${esc(label)}" data-tip="${esc(tip)}">${esc(label)}</span>` : esc(label);
 const tipTh = (label, cls) => `<th${cls ? ` class="${cls}"` : ''}>${tipSpan(label, TIPS[label])}</th>`;
@@ -445,9 +454,9 @@ const tipTh = (label, cls) => `<th${cls ? ` class="${cls}"` : ''}>${tipSpan(labe
 Object.assign(TIPS, {
   "Price": "The latest price: live from IEX while stocks trade, otherwise the last close.",
   "Change": "How much the price moved over the window chosen at the top (1D, 7D, 30D, 90D or 1Y).",
-  "watchT:Expected move": "The move option prices imply over the window chosen at the top, up or down, and the price range that gives.",
-  "gainT:Expected move": "The move option prices imply over the window chosen at the top, up or down, and the price range that gives.",
-  "loseT:Expected move": "The move option prices imply over the window chosen at the top, up or down, and the price range that gives.",
+  "watchT:Expected move": "The average move option prices imply over the window chosen at the top, up or down, and the range that gives around the latest price.",
+  "gainT:Expected move": "The average move option prices imply over the window chosen at the top, up or down, and the range that gives around the latest price.",
+  "loseT:Expected move": "The average move option prices imply over the window chosen at the top, up or down, and the range that gives around the latest price.",
   "earnT:Expected move": "The move option prices imply from now until the first options expiry after the report, up or down.",
   "earnT:Date": "The day the company reports its results.",
   "Lean": "Headline tone plus analyst upgrades, downgrades and target changes over the window, from −4 (all negative) to +4 (all positive). It describes the news: tested May to December 2026, it did not predict moves. Funds are not scored.",

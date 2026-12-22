@@ -187,11 +187,12 @@ async function fillMoves(d, seq) {
     Object.assign(S.moves, res);
     for (const s of syms.slice(i, i + 20)) {
       const m = res[s];
-      document.querySelectorAll(`[data-em="${CSS.escape(s)}"]`).forEach(td => { td.innerHTML = emCell(m); td.dataset.v = m ? m.em : ''; });
+      document.querySelectorAll(`[data-em="${CSS.escape(s)}"]`).forEach(td => { td.innerHTML = emCell(m, s); td.dataset.v = m ? m.em : ''; });
       document.querySelectorAll(`[data-lean="${CSS.escape(s)}"]`).forEach(el => {
-        el.innerHTML = m ? `expected ±${(m.em * 100).toFixed(1)}% · ${el.dataset.dir > 0 ? 'top of range ' + money(m.hi) : 'bottom of range ' + money(m.lo)}` : 'no options data';
+        el.innerHTML = m ? `expected ±${(m.em * 100).toFixed(1)}% · <span data-er="${esc(s)}" data-move="${m.em}" data-side="${el.dataset.dir}">${emEdge(m.price, m.em, +el.dataset.dir)}</span>` : 'no options data';
       });
     }
+    lqApply();
   }
 }
 
@@ -204,10 +205,11 @@ async function fillEarnings(d, seq) {
     for (const s of syms.slice(i, i + 15)) {
       const m = res[s];
       document.querySelectorAll(`[data-earn="${CSS.escape(s)}"]`).forEach(td => {
-        td.innerHTML = m ? `${emCell(m)}<div class="rng">by ${dayLabel(m.expiry)}</div>` : '<span class="faint">—</span>';
+        td.innerHTML = m ? `${emCell(m, s)}<div class="rng">by ${dayLabel(m.expiry)}</div>` : '<span class="faint">—</span>';
         td.dataset.v = m ? m.em : '';
       });
     }
+    lqApply();
   }
 }
 

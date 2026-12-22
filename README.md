@@ -255,6 +255,7 @@ There is **no buy/sell signal** for coins: hourly trading rules and buying dips 
 - **Per stock:** a stock page shows only stories whose headline names that stock; Nasdaq's general-news fallback is turned off, so a thinly covered stock shows its own few stories rather than market news.
 - **Tickers:** only US-listed stocks and funds become links. Market indexes that Yahoo tags (^GSPC, ^IXIC and others) show by name and open the fund that tracks them (SPY, QQQ, DIA, IWM); private companies (.PVT) and foreign listings are dropped, and so are crypto tags on stock headlines. In the crypto view and the live news, Bitcoin, Ether and Solana tags open their coin pages.
 - **Topic and tone:** each headline is read for what happened (`dashboard/headlines.py`): an analyst's action, a price move, a court or regulator's decision, results, a deal, a contract, a change of leadership. It is marked good or bad for the company only when it reports a clear event. Questions, opinion pieces, routine announcements and law-firm adverts carry no tone, background ("despite a record quarter") is set aside, and a headline that names several companies is read for each one. On 120 headlines labelled by hand before looking at the answers, 96% of its good or bad marks were right (the word lists it replaced: 64%).
+- **Analysts' calls:** Yahoo's list of each firm's calls stopped on 2026-11-12 for every stock, while its averages, counts and estimates still move. Newer calls are read from headlines (`dashboard/calls.py`): the firm, the rating and the target before and after, with a link to the story. A story about several firms gives one call for each. Checked against Yahoo's list for October and November 2026, 131 of 133 targets and all 24 upgrades, downgrades and starts matched. Headlines have only about a quarter of all calls and half of the upgrades and downgrades, so the list is not complete.
 - **Lean score:** the tone over the window (up to ±2) plus analyst upgrades, downgrades and price-target changes (up to ±2), from −4 to +4. Benzinga tags analyst headlines with the broker's ticker too, so those tickers are removed.
 
 ## How it works inside
@@ -385,6 +386,7 @@ dashboard/
   crypto.py          crypto: Alpaca's prices, bars and order book; Yahoo's daily history
   company.py         company summaries, Wall Street analysts, estimate periods, company forecasts
   headlines.py       what a headline is about, and whether it is good or bad news
+  calls.py           analysts' upgrades, downgrades and price targets read from headlines
   signals.py         the lean score
   relevance.py       which stocks a headline is about (it must name them)
   static/

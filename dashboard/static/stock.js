@@ -325,8 +325,9 @@ document.querySelectorAll('#term')[0].closest('table').querySelectorAll('th .tip
 async function loadTerm() {
   try {
     const rows = await api('/api/term/' + encodeURIComponent(SYM));
-    $('term').innerHTML = rows.map(t => `<tr><td>${esc(t.label)}</td><td class="num">${dayLabel(t.expiry)}</td><td class="r num">${(t.iv * 100).toFixed(0)}%</td><td class="r">${emCell(t)}</td></tr>`).join('')
+    $('term').innerHTML = rows.map(t => `<tr><td>${esc(t.label)}</td><td class="num">${dayLabel(t.expiry)}</td><td class="r num">${(t.iv * 100).toFixed(0)}%</td><td class="r">${emCell(t, SYM)}</td></tr>`).join('')
       || '<tr><td colspan="4" class="empty">No option quotes for this symbol.</td></tr>';
+    lqApply();
   } catch (e) { $('term').innerHTML = `<tr><td colspan="4" class="empty">${esc(e.message)}</td></tr>`; }
 }
 let newsSeq = 0;
@@ -841,15 +842,20 @@ async function loadAnalysts() {
   const trend = tr && tr.current && tr['90daysAgo'] ? `<div class="note" style="margin-top:8px">Analysts' estimate of this fiscal year's earnings
     per share${PE['0y'] ? ` (the year ending ${monYr(PE['0y'])})` : ''}: <b>${usd(tr.current)}</b> now, ${usd(tr['30daysAgo'])} a month ago and ${usd(tr['90daysAgo'])} three months ago
     (${pctTxt(tr.current / tr['90daysAgo'] - 1, 0)}).</div>` : '';
-  const calls = (d.calls || []).slice(0, 12).map(c => `<tr><td class="num">${dayYear(c.date)}</td><td>${esc(c.firm || '')}</td><td>${callCell(c)}</td>
+  const calls = (d.calls || []).slice(0, 12).map(c => `<tr><td class="num">${dayYear(c.date)}</td><td>${c.url ? `<a class="link" href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.headline || '')}">${esc(c.firm)}</a>` : esc(c.firm || '')}</td><td>${callCell(c)}</td>
       <td>${c.from && c.from !== c.to ? `<span class="faint">${esc(c.from)} →</span> ` : ''}${esc(c.to || '')}</td>
-      <td class="r num">${c.prior && c.prior !== c.target ? `<span class="faint">${money(c.prior)} →</span> ` : ''}${c.target ? money(c.target) : '—'}</td></tr>`).join('');
+      <td class="r num">${c.prior && c.prior !== c.target ? `<span class="faint">${money(c.prior)} →</span> ` : ''}${c.target ? `<span class="${c.pt_action === 'Raises' ? 'up' : c.pt_action === 'Lowers' ? 'down' : ''}">${money(c.target)}</span>` : '—'}</td></tr>`).join('');
+  const fromNews = (d.calls || []).filter(c => c.src === 'news').length, split = (d.calls || []).slice(0, 12).some(c => c.split);
+  const oldList = d.yahoo_last && (fromNews || Date.now() - Date.parse(d.yahoo_last) > 21 * 864e5);
   parts.push(`<div class="grid2 an-grid">
     <div><h3 class="sub-h">What analysts expect the company to earn</h3>${est ? `<div class="tw"><table class="t"><thead><tr><th>Period</th>
       <th class="r">Earnings / share</th><th class="r">Year before</th><th class="r">${tipSpan('Growth', 'Earnings per share: the estimate against the same period a year earlier.')}</th><th class="r">Revenue</th><th class="r">${tipSpan('Growth', 'Revenue: the estimate against the same period a year earlier.')}</th>
       <th class="r">Analysts</th></tr></thead><tbody>${est}</tbody></table></div>${trend}` : '<div class="note">No estimates.</div>'}</div>
     <div><h3 class="sub-h">Latest calls by firm</h3>${calls ? `<div class="tw"><table class="t"><thead><tr><th>Date</th><th>Firm</th><th>Call</th>
-      <th>Rating</th><th class="r">Target</th></tr></thead><tbody>${calls}</tbody></table></div>` : '<div class="note">No recent calls.</div>'}</div></div>`);
+      <th>Rating</th><th class="r">Target</th></tr></thead><tbody>${calls}</tbody></table></div>` : '<div class="note">No recent calls.</div>'}
+      ${oldList ? `<div class="note" style="margin-top:8px">Yahoo's list of single calls has nothing newer than ${dayYear(d.yahoo_last)}. ${fromNews
+        ? 'Newer ones are read from headlines (the linked firms)' : 'Newer ones are looked for in headlines, and none was found'}: headlines have about one call in four and half of the
+        upgrades and downgrades. The averages above are Yahoo's and include changes that aren't listed here.${split ? ' Targets from before a stock split are divided by it.' : ''}</div>` : ''}</div></div>`);
 
   const fc = d.forecasts || [];
   parts.push(`<h3 class="sub-h">The company's own forecasts and results</h3>` + (fc.length
@@ -858,8 +864,8 @@ async function loadAnalysts() {
     : `<div class="note">No headlines with a company forecast or results since ${dayYear(d.news_from)}.</div>`));
   parts.push(`<div class="note" style="margin-top:12px">Targets and ratings are analysts' opinions about the next 12 months, shown as information:
     this dashboard hasn't tested them as a buy/sell signal, and the record above is for ${esc(SYM)} alone (a stock that rose a lot makes past targets look
-    too low; one that fell makes them look too high). Sources: Yahoo Finance (targets, ratings, estimates, each firm's calls), Alpaca's split-adjusted
-    prices (the record), Benzinga headlines via Alpaca since ${dayYear(d.news_from)} (company forecasts). Updated ${when(d.updated)} ET.
+    too low; one that fell makes them look too high). Sources: Yahoo Finance (targets, ratings, estimates, each firm's older calls), headlines via Alpaca (newer calls), Alpaca's split-adjusted
+    prices (the record), Benzinga headlines via Alpaca since ${dayYear(d.news_from)} (company forecasts). Averages checked ${when(d.updated)} ET, headlines every 10 minutes.
     Other sites can show different figures: they count different analysts (with a target or with a rating, this month or the last three),
     read them on different days, and label the average their own way. Here "Strong Buy" means Yahoo's average score is under 1.5; some sites
     say "Strong Buy" whenever most ratings are buys. Yahoo's average rating and its monthly counts come from different data sets, so they

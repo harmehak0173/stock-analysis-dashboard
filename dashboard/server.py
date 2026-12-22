@@ -65,6 +65,7 @@ from .signals import CEO_CFO, FUND, OFFICER, POPULAR, lean, tone_of  # noqa: E40
 from .signals import classify as _classify  # noqa: E402
 from .relevance import Names  # noqa: E402
 from .headlines import tones  # noqa: E402
+from .calls import firms_now, in_todays_shares, merge as merge_calls, read_calls  # noqa: E402
 from .company import company_forecasts, make_profile, target_record, yahoo_analysts  # noqa: E402
 from .live import LiveNews, yahoo_symbol  # noqa: E402
 from .morenews import merge as merge_news, nasdaq_news, yahoo_news  # noqa: E402
@@ -965,7 +966,7 @@ def moves(symbols: str, days: int = 7):
         spot = float(df["c"].iloc[-1])
         iv = month_iv(s, spot)
         em = expected_move(iv, k)
-        return s, ({"iv": iv, "em": em, "lo": spot * (1 - em), "hi": spot * (1 + em), "price": spot} if em else None)
+        return s, ({"iv": iv, "em": em, "lo": spot * max(0, 1 - em), "hi": spot * (1 + em), "price": spot} if em else None)
     return dict(pool.map(one, syms))
 
 
@@ -989,7 +990,7 @@ def earnings_moves(symbols: str):
             iv = iv_at(s, exp, spot)
             if iv:
                 em = expected_move(iv, sessions_until(exp))
-                return s, {"em": em, "lo": spot * (1 - em), "hi": spot * (1 + em), "expiry": exp.isoformat()}
+                return s, {"em": em, "price": spot, "lo": spot * max(0, 1 - em), "hi": spot * (1 + em), "expiry": exp.isoformat()}
         return s, None
     return dict(pool.map(one, syms))
 
@@ -1121,7 +1122,7 @@ def term(sym: str):
             iv = iv_at(sym, exp, spot)
             if iv:
                 em = expected_move(iv, sessions_until(exp))
-                return {"label": label, "expiry": exp.isoformat(), "iv": iv, "em": em, "lo": spot * (1 - em), "hi": spot * (1 + em)}
+                return {"label": label, "expiry": exp.isoformat(), "iv": iv, "em": em, "price": spot, "lo": spot * max(0, 1 - em), "hi": spot * (1 + em)}
         return None
     out, seen = [], set()
     for x in io_pool.map(horizon, (("~1 week", 7), ("~2 weeks", 14), ("~1 month", 30), ("~2 months", 60), ("~3 months", 91))):
@@ -2496,9 +2497,71 @@ def company_news(sym: str) -> list[dict]:
     return cache.get(("conews", sym), 6 * 3600, load)
 
 
+# Each firm's newest calls come from headlines (2026-12-22): Yahoo's list of them stopped on 2026-11-12 for every stock,
+# while its averages, counts and estimates still move. Headlines have about a quarter of all calls and half of the
+# upgrades and downgrades. Checked against Yahoo's list for October and November: 131 of 133 targets the same.
+_calls: dict = {}
+CALLS_V = 1                                                   # one higher whenever calls.py reads differently: starts the saved lists anew
+
+
+def headline_calls(sym: str, since: str) -> list[dict]:
+    """Calls on `sym` in headlines since a date, looked up again every 10 minutes (only the new headlines)."""
+    def load():
+        old = _calls.get(sym) or (_disk_load(f"calls{CALLS_V}_{sym}.json") or (0, None))[1] or {"until": None, "calls": []}
+        until = datetime.fromisoformat(old["until"]) if old["until"] else None
+        t0 = datetime.fromisoformat(since).replace(tzinfo=timezone.utc) - timedelta(days=4)
+        t0 = max(t0, datetime.now(timezone.utc) - timedelta(days=120)) if until is None else until - timedelta(hours=2)
+        now, token, got = datetime.now(timezone.utc), None, []
+        for _ in range(20):
+            q = {"symbols": sym, "start": iso(t0), "end": iso(now), "limit": 50, "sort": "desc", "include_content": "true"}
+            if token:
+                q["page_token"] = token
+            js = api.get(f"{DATA}/v1beta1/news", q)
+            if js is None:                                    # no answer: keep what we have and try again next time
+                return old["calls"]
+            got += js.get("news", [])
+            token = js.get("next_page_token")
+            if not token:
+                break
+        more = []                                             # Yahoo's and Nasdaq's headlines, if they name this stock alone
+        for fetch in (yahoo_cached, nasdaq_cached):
+            try:
+                more += [n for n in fetch(sym) if classify(n)["symbols"] == [sym] and names_index().names_it(n.get("headline") or "", sym)]
+            except Exception:
+                pass
+        seen, calls = {c["url"] for c in old["calls"]}, list(old["calls"])
+        for n in [n for n in got if sym in classify(n)["symbols"]] + more:
+            if n.get("url") in seen or n["created_at"] < iso(t0) and until is None:
+                continue
+            t = datetime.fromisoformat(n["created_at"].replace("Z", "+00:00")).astimezone(NY)
+            calls += [{**c, "date": t.date().isoformat(), "headline": n.get("headline")} for c in read_calls(n, sym)]
+        _calls[sym] = {"until": now.isoformat(), "calls": calls}
+        _disk_save(f"calls{CALLS_V}_{sym}.json", _calls[sym])
+        return calls
+    return cache.get(("calls", sym), 600, load)
+
+
 @app.get("/api/analysts/{sym}")
 @priority(1.0)
 def analysts(sym: str):
+    d = analysts_base(sym)
+    if d.get("fund"):
+        return d
+    old = d.get("calls") or []
+    last = old[0]["date"] if old else None
+    try:
+        news = headline_calls(d["sym"], last or (datetime.now(NY).date() - timedelta(days=60)).isoformat())
+    except Exception:
+        news = []
+    scale = lambda rows: [in_todays_shares(c, d.get("splits") or []) for c in rows]
+    calls = merge_calls(scale(old), scale(news))
+    if d.get("currency") == "USD":                            # the price now, not the one from when Yahoo was last asked
+        d = {**d, "price": (prices.prices([d["sym"]]).get(d["sym"]) or {}).get("p") or d.get("price")}
+    return clean({**d, "calls": calls[:25], "firms_now": firms_now(scale(d.get("firms_now") or []), calls), "yahoo_last": last})
+
+
+def analysts_base(sym: str) -> dict:
+    """Yahoo's analyst data, the record of past targets and the company's own forecasts."""
     sym = sym.strip().upper()
     if sym not in assets():
         raise HTTPException(404, f"Unknown symbol {sym}")
@@ -2510,6 +2573,7 @@ def analysts(sym: str):
         px_job, news_job = io_pool.submit(split_daily, sym), io_pool.submit(company_news, sym)  # in parallel with Yahoo
         data, ud = yahoo_analysts(yahoo_sym(sym))
         splits = data.pop("_splits", None)
+        data["splits"] = [[pd.Timestamp(t).date().isoformat(), float(r)] for t, r in splits.items()] if splits is not None else []
         try:
             rec = target_record(ud, px_job.result(), splits)
         except Exception as exc:
@@ -2522,7 +2586,7 @@ def analysts(sym: str):
             fc = []
         return clean({"sym": sym, "fund": False, **data, "record": rec, "forecasts": fc,
                       "news_from": news_start().date().isoformat(), "updated": datetime.now(NY).isoformat()})
-    return cache.get(("analysts", sym), 6 * 3600, load)
+    return cache.get(("analysts", sym), 2 * 3600, load)
 
 
 # ----------------------------------------------------------------------------- live news (2026-11-27)
