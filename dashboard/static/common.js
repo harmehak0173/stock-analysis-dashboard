@@ -278,24 +278,30 @@ function aboutOf(sym, label) {
   hc.className = 'hovercard';
   let cur = null;
   const hide = () => { hc.classList.remove('show'); cur = null; };
+  // "Click TSLA to open its page", when the name is a link to another page than this one
+  const clickHint = (el, label) => {
+    const a = el.matches('a[href]') ? el : el.querySelector('a[href]');
+    return a && a.pathname !== location.pathname ? `<div class="hc-g">Click ${esc(symLabel(label))} to open its page</div>` : '';
+  };
   function show(el) {
     let html;
     if (el.dataset.tip) {                                  // plain explanations, e.g. what a measure means (2026-12-01)
       html = (el.dataset.tipH ? `<div class="hc-h"><b>${esc(el.dataset.tipH)}</b></div>` : '') + `<div class="hc-t">${esc(el.dataset.tip)}</div>`;
     } else {
-      const sym = el.dataset.about, label = el.dataset.label || sym, a = aboutOf(sym, label);
+      const sym = el.dataset.about, label = el.dataset.label || sym, a = aboutOf(sym, label), go = clickHint(el, label);
       if (!a || !a.about) {
-        if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(sym || '') || ABOUT_ASKED[sym]) return false;
-        ABOUT_ASKED[sym] = 1;                              // ask once; show it if the pointer is still there
-        api('/api/profile/' + encodeURIComponent(sym)).then(p => {
+        const ask = /^[A-Z][A-Z0-9.-]{0,9}$/.test(sym || '') && !ABOUT_ASKED[sym];
+        if (!ask && !go) return false;
+        if (ask) ABOUT_ASKED[sym] = 1;                     // ask once; show it if the pointer is still there
+        if (ask) api('/api/profile/' + encodeURIComponent(sym)).then(p => {
           if (p && p.about) ABOUT[sym] = {name: p.name, about: p.about, ind: p.industry || p.category || ''};
           if (cur === el) { if (!show(el)) hide(); }
         }).catch(() => { if (cur === el) hide(); });
-        html = `<div class="hc-h"><b>${esc(symLabel(label))}</b></div><div class="hc-t faint">Loading what the company does…</div>`;
+        html = `<div class="hc-h"><b>${esc(symLabel(label))}</b></div>${ask ? '<div class="hc-t faint">Loading what the company does…</div>' : ''}${go}`;
       } else {
         const head = symLabel(label);
         html = `<div class="hc-h"><b>${esc(head)}</b><span>${esc(a.name && a.name !== head ? a.name : '')}</span></div>`
-          + (a.ind ? `<div class="hc-i">${esc(a.ind)}</div>` : '') + `<div class="hc-t">${esc(a.about)}</div>`;
+          + (a.ind ? `<div class="hc-i">${esc(a.ind)}</div>` : '') + `<div class="hc-t">${esc(a.about)}</div>` + go;
       }
     }
     if (!hc.isConnected) document.body.appendChild(hc);

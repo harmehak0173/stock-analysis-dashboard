@@ -282,7 +282,7 @@ table.t th { font-size: 10.5px; letter-spacing: .55px; padding: 8px 12px; backgr
 table.t td { padding: 7px 12px; border-bottom: 1px solid var(--line); }
 table.t tbody tr:hover { background: var(--panel2); }
 .sym { font-size: 12.5px; letter-spacing: .3px; }
-.sym a { color: var(--ink); } .sym a:hover { color: var(--accent); }
+.sym a { color: var(--ink); } .sym a:hover { color: var(--accent); text-decoration: underline; }
 .nm { font-size: 11.5px; }
 .chg { background: transparent !important; padding: 0; border-radius: 0; font-weight: 600; }
 .chg.up::before { content: "▲"; font-size: 8px; margin-right: 4px; vertical-align: 1.5px; }
@@ -352,7 +352,7 @@ table.t tbody tr:hover { background: var(--panel2); }
 .hovercard.show { opacity: 1; }
 .hc-h { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .hc-h span { color: var(--muted); font-size: 11.5px; }
 .hc-i { color: var(--accent); font-size: 10.5px; text-transform: uppercase; letter-spacing: .45px; margin-top: 2px; }
-.hc-t { margin-top: 5px; color: var(--ink); }
+.hc-t { margin-top: 5px; color: var(--ink); } .hc-g { margin-top: 6px; color: var(--accent); font-size: 12px; }
 
 /* stock page: about + analysts */
 .about { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
