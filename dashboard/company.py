@@ -5,7 +5,7 @@
   - What Wall Street analysts and the company itself expect:
     Yahoo's analyst consensus (price targets, ratings, earnings and revenue estimates, each firm's latest call), a
     track record of the past price targets on that stock, and the company's own forecasts ("guidance") from
-    Benzinga headlines.
+    headlines from Alpaca's feed.
 Nothing here is a tested buy/sell signal; the pages say so.
 """
 
@@ -194,6 +194,8 @@ def _rows(df: pd.DataFrame | None, cols: list[str]) -> list[dict]:
         row = {"period": str(idx), "label": PERIODS.get(str(idx), str(idx))}
         for c in cols:
             row[c] = _f(r.get(c))
+        if isinstance(r.get("currency"), str):               # some foreign companies' estimates aren't in dollars
+            row["currency"] = r["currency"]
         out.append(row)
     return out
 

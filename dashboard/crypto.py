@@ -233,3 +233,15 @@ def change_24h(get: Callable, keys: list[str]) -> dict:
 def yahoo_tag(s: str) -> str:
     """Yahoo's tickers as the dashboard keys them: crypto "BTC-USD" -> "BTCUSD", share classes "BRK-B" -> "BRK.B"."""
     return s[:-4] + "USD" if s.endswith("-USD") else s.replace("-", ".")
+
+
+def no_spikes(rows: list[dict], most: float = 0.015) -> list[dict]:
+    """Bars without the false prints of a thin venue: a low (high) more than `most` beyond the bar's own open and close and both
+    neighbours' lows (highs) is brought back to theirs. ETH's 24-hour low showed $1,396 on 2026-12-22; Coinbase's was $1,444."""
+    out = []
+    for i, r in enumerate(rows):
+        near = [x for x in (rows[i - 1] if i else None, rows[i + 1] if i + 1 < len(rows) else None) if x]
+        o, c, h, l = (float(r[k]) for k in "ochl")
+        floor, roof = min([o, c] + [float(x["l"]) for x in near]), max([o, c] + [float(x["h"]) for x in near])
+        out.append(dict(r, l=floor if l < floor * (1 - most) else l, h=roof if h > roof * (1 + most) else h))
+    return out

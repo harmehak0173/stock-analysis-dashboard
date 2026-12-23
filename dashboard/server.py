@@ -8,7 +8,7 @@ Start it with scripts/news_dashboard.py --open (a desktop shortcut can run it), 
 It stops by itself after 6 hours without use.
 
 Data: Alpaca (full-market prices ~16 minutes delayed on the free plan, plus real-time IEX trades for the live
-prices; options; Benzinga news; company list) using the keys in .env; Yahoo (earnings dates, company descriptions,
+prices; options; news; company list) using the keys in .env; Yahoo (earnings dates, company descriptions,
 analyst data, more headlines); Nasdaq.com (headlines, big holders). Nothing leaves this laptop except those data
 requests; the server only listens on 127.0.0.1.
 
@@ -36,6 +36,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 import contextvars
 from collections import deque
 import functools
@@ -68,7 +69,7 @@ from .headlines import tones  # noqa: E402
 from .calls import firms_now, in_todays_shares, merge as merge_calls, read_calls  # noqa: E402
 from .company import company_forecasts, make_profile, target_record, yahoo_analysts  # noqa: E402
 from .live import LiveNews, yahoo_symbol  # noqa: E402
-from .morenews import merge as merge_news, nasdaq_news, yahoo_news  # noqa: E402
+from .morenews import merge as merge_news, nasdaq_news, publisher, yahoo_news  # noqa: E402
 from .prices import LivePrices  # noqa: E402
 from . import crypto  # noqa: E402
 from .crypto import BY_SHORT, COINS  # noqa: E402
@@ -274,8 +275,9 @@ def swr(key: tuple, fresh: float, build, disk_name: str):
                 BG.set(True)
                 try:
                     _disk_save(disk_name, cache.get(key, fresh, build))
-                except Exception:
-                    pass
+                except Exception:                            # the page keeps its last copy; the reason goes to the log
+                    print(f"{datetime.now(NY):%H:%M:%S} couldn't refresh {key}", flush=True)
+                    traceback.print_exc()
                 finally:
                     with _swr["lock"]:
                         _swr["busy"].discard(key)
@@ -407,7 +409,8 @@ COLS = ["o", "h", "l", "c", "v"]
 
 
 def daily_bars(symbols: list[str], ttl: float = 600) -> dict[str, pd.DataFrame]:
-    """About 420 days of split- and dividend-adjusted daily bars per symbol (SIP, ~16 min delay)."""
+    """About 420 days of daily bars per symbol at the prices really traded (adjusted for splits, not for dividends: taking
+    dividends out of the past put the 52-week high of KO at $100.00 when it was $100.56; 2026-12-22). SIP, ~16 min delay."""
     if BG.get():
         with _bars_fetch:                                    # background: one big fetch at a time
             _fetch_bars(symbols, ttl)
@@ -422,7 +425,7 @@ def _bar_pages(chunk: list[str], start: str, end: str) -> dict[str, list]:
     token = None
     while True:
         p = {"symbols": ",".join(chunk), "timeframe": "1Day", "start": start, "end": end, "limit": 10000,
-             "adjustment": "all", "feed": "sip"}
+             "adjustment": "split", "feed": "sip"}
         if token:
             p["page_token"] = token
         js = api.get(f"{DATA}/v2/stocks/bars", p) or {}
@@ -442,7 +445,7 @@ def _frame(rows: list) -> pd.DataFrame:
     return df.set_index("d")[COLS].astype(float)
 
 
-BARS_FILE = DISK / "daily_bars.pkl"
+BARS_FILE = DISK / "daily_bars_split.pkl"
 _bars_saved = [0.0]
 
 
@@ -518,6 +521,44 @@ def _fetch_bars(symbols: list[str], ttl: float) -> None:
     _save_bars()
 
 
+def day_extremes(sym: str) -> dict:
+    """The highest and lowest price of the last few sessions, from their 5-minute bars, which leave out false prints."""
+    def load():
+        now = datetime.now(timezone.utc) - timedelta(minutes=16)
+        js = api.get(f"{DATA}/v2/stocks/bars", {"symbols": sym, "timeframe": "5Min", "start": iso(now - timedelta(days=5)), "end": iso(now),
+                                                "limit": 10000, "adjustment": "split", "feed": "sip"}) or {}
+        out = {}
+        for r in (js.get("bars") or {}).get(sym, []):
+            t = pd.Timestamp(r["t"]).tz_convert(NY)
+            if 570 <= t.hour * 60 + t.minute < 960:
+                h, l = out.get(t.date(), (r["h"], r["l"]))
+                out[t.date()] = (max(h, r["h"]), min(l, r["l"]))
+        return out
+    try:
+        return cache.get(("extremes", sym), 120, load)
+    except Exception:
+        return {}
+
+
+def no_false_prints(sym: str, df: pd.DataFrame) -> pd.DataFrame:
+    """Daily bars with a high or low that no 5-minute bar shows brought back to what really traded. Micron's low read
+    $700.00 for a day on 2026-12-21, when it never traded under $781.66."""
+    fix = {}
+    for d, (h, l) in day_extremes(sym).items():
+        if d in df.index:
+            o, c = df.at[d, "o"], df.at[d, "c"]
+            if df.at[d, "h"] > h * 1.01:
+                fix[(d, "h")] = max(h, o, c)
+            if df.at[d, "l"] < l * 0.99:
+                fix[(d, "l")] = min(l, o, c)
+    if not fix:
+        return df
+    df = df.copy()
+    for (d, k), v in fix.items():
+        df.at[d, k] = v
+    return df
+
+
 def window(days: int) -> dict:
     """The reference session for a window: moves are measured from its close, news counted from it."""
     k = SESSIONS.get(days, 5)
@@ -525,7 +566,9 @@ def window(days: int) -> dict:
     last = spy.index[-1] if spy is not None and len(spy) else datetime.now(NY).date()
     cal = [c for c in calendar() if c[0] <= last]
     ref_date, ref_close = cal[-1 - k] if len(cal) > k else cal[0]
-    return {"days": days, "k": k, "last": last, "ref": ref_date, "since": ref_close}
+    # Once the next trading day is under way (from 8 pm, and until its first bars are in) a live price belongs to that day, so
+    # its change counts from one session later: "1 day" is then the change since the last close (2026-12-22; it took two days)
+    return {"days": days, "k": k, "last": last, "ref": ref_date, "refn": cal[-k][0] if len(cal) >= k else cal[0][0], "since": ref_close}
 
 
 def metrics(sym: str, df: pd.DataFrame, w: dict) -> dict | None:
@@ -535,14 +578,19 @@ def metrics(sym: str, df: pd.DataFrame, w: dict) -> dict | None:
     ref = c[c.index <= w["ref"]]
     if ref.empty:
         return None
-    price = float(c.iloc[-1])
+    price, yr = float(c.iloc[-1]), last_52_weeks(df)
     out = {"sym": sym, "name": name_of(sym), "price": price, "chg": price / float(ref.iloc[-1]) - 1,
+           "refn": float(c[c.index <= w["refn"]].iloc[-1]),
            "chg1d": price / float(c.iloc[-2]) - 1, "dv20": float((c * df["v"]).tail(20).mean()),
            "sma50": num(c.tail(50).mean()) if len(c) >= 50 else None,
            "sma200": num(c.tail(200).mean()) if len(c) >= 200 else None,
            "mom63": price / float(c.iloc[-64]) - 1 if len(c) >= 64 else None,
-           "hi52": float(df["h"].tail(252).max()), "lo52": float(df["l"].tail(252).min())}
+           "hi52": float(yr["h"].max()), "lo52": float(yr["l"].min())}
     return out
+
+
+def last_52_weeks(df: pd.DataFrame) -> pd.DataFrame:
+    return df[df.index >= df.index[-1] - timedelta(days=364)]
 
 
 # ----------------------------------------------------------------------------- options: implied volatility
@@ -726,7 +774,7 @@ def earnings_dates() -> dict:
         out = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
         missing = sorted(s for s in (set(POPULAR) | set(load_watch_stocks())) - set(out) - set(out.get("_none", []))
                          if not is_fund(s))
-        if missing:
+        if missing or "_sure" not in out:
             none = list(out.get("_none", []))
             for s in missing:
                 d = next_earnings(s, 45)
@@ -735,11 +783,33 @@ def earnings_dates() -> dict:
                 else:
                     none.append(s)
             out["_none"] = none
+            ask = [s for s in out if s[0] != "_" and (s in missing or "_sure" not in out)]
+            out["_sure"] = sorted(set(out.get("_sure", [])) | {s for s in ask if date_confirmed(s)})
             STORE.mkdir(parents=True, exist_ok=True)
             f.write_text(json.dumps(out), encoding="utf-8")
         return out
     full = cache.get(("earn", today), 6 * 3600, load)
-    return {k: v for k, v in full.items() if k != "_none"}
+    return {k: v for k, v in full.items() if k[0] != "_"}
+
+
+def date_confirmed(sym: str) -> bool:
+    """Whether the company has announced the date; Yahoo marks the others as estimates."""
+    try:
+        import yfinance as yf
+        return (yf.Ticker(yahoo_sym(sym)).info or {}).get("isEarningsDateEstimate") is False
+    except Exception:
+        return False
+
+
+def earnings_estimated() -> set:
+    """Stocks whose next report date is an estimate, not yet announced by the company."""
+    full = (cache.d.get(("earn", datetime.now(NY).date())) or (0, None))[1]
+    if full is None:
+        try:
+            full = json.loads(earnings_file().read_text(encoding="utf-8"))
+        except Exception:
+            full = {}
+    return {s for s in full if s[0] != "_" and s not in full.get("_sure", [])}
 
 
 _earn = {"busy": False, "lock": threading.Lock()}
@@ -762,7 +832,7 @@ def earnings_now() -> dict:
             pool.submit(run)
     f = earnings_file()
     try:
-        return {k: v for k, v in json.loads(f.read_text(encoding="utf-8")).items() if k != "_none"} if f.exists() else {}
+        return {k: v for k, v in json.loads(f.read_text(encoding="utf-8")).items() if k[0] != "_"} if f.exists() else {}
     except Exception:
         return {}
 
@@ -869,12 +939,61 @@ def forget_overviews() -> None:
             pass
 
 
+_liquid = {"busy": False}
+
+
+def liquid_stocks() -> list[str]:
+    """Every US company that trades about $40M+ a day, for the top gainers and losers (2026-12-22: until then only some 200
+    well-known and most active names were looked at, and most of the day's real movers were missing). Worked out in the
+    background once per session from the last month's bars of all listed companies; the last list serves meanwhile."""
+    f = STORE / "liquid.json"
+    try:
+        js = json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        js = {"day": "", "syms": []}
+    last = max((d for d, close in calendar() if close + timedelta(minutes=30) < datetime.now(NY)), default=None)
+    if last and js["day"] < last.isoformat() and not _liquid["busy"]:
+        _liquid["busy"] = True
+
+        def work():
+            BG.set(True)
+            try:
+                names = [s for s in assets() if s.isalpha() and len(s) <= 5 and not is_fund(s)]
+                start, end, keep = (last - timedelta(days=30)).isoformat() + "T00:00:00Z", iso(datetime.now(timezone.utc) - timedelta(minutes=16)), []
+                for i in range(0, len(names), 300):
+                    for s, rows in _bar_pages(names[i:i + 300], start, end).items():
+                        v = [r["c"] * r["v"] for r in rows[-20:]]
+                        if v and rows[-1]["c"] >= 4 and sum(v) / len(v) >= 40e6:
+                            keep.append(s)
+                if len(keep) > 300:
+                    f.write_text(json.dumps({"day": last.isoformat(), "syms": sorted(keep)}), encoding="utf-8")
+                    daily_bars(sorted(keep))                 # their year of prices, so the next refresh has them at hand
+                    _save_bars(force=True)
+            finally:
+                _liquid["busy"] = False
+        threading.Thread(target=work, daemon=True).start()
+    with _bars_lock:
+        have = [s for s in js["syms"] if s in _bars]
+    if len(have) < 0.9 * len(js["syms"]) and not _liquid["busy"]:       # the list is there but not the prices: fetch them aside
+        _liquid["busy"] = True
+
+        def fill():
+            BG.set(True)
+            try:
+                daily_bars(js["syms"])
+                _save_bars(force=True)                       # a restart then only tops them up
+            finally:
+                _liquid["busy"] = False
+        threading.Thread(target=fill, daemon=True).start()
+    return have                                              # the page never waits for a thousand price histories
+
+
 def build_overview(days: int) -> dict:
     w = window(days)
     watch = load_watch_stocks()
     act = cache.get("actives", 600, lambda: sorted({x["symbol"] for by in ("volume", "trades") for x in
                     ((api.get(f"{DATA}/v1beta1/screener/stocks/most-actives", {"by": by, "top": 100}) or {}).get("most_actives", []))}))
-    universe = sorted(set(act) | set(POPULAR) | set(watch) | set(INDEXES))
+    universe = sorted(set(act) | set(POPULAR) | set(watch) | set(INDEXES) | set(liquid_stocks()))
     bars = daily_bars(universe)
     ms = {s: m for s, df in bars.items() if (m := metrics(s, df, w))}
 
@@ -883,9 +1002,9 @@ def build_overview(days: int) -> dict:
     losers = sorted((m for m in stocks if m["chg"] < -0.0005), key=lambda m: m["chg"])[:12]
 
     news_syms = sorted(set(POPULAR) | set(watch) | {m["sym"] for m in gainers + losers})
-    items = [c for n in fetch_news(news_syms, w["since"], days) if (c := classify(n))["symbols"]]   # what the lean score uses
+    items = [c for n in fetch_news(news_syms, w["since"], days) if (c := dict(classify(n), source=publisher(n.get("url"))))["symbols"]]   # what the lean score uses
     # More stories for the stocks people look at: Yahoo's latest for the watchlist and the window's biggest movers
-    # (added 2026-12-01; Benzinga had 1 TSLA headline in the 24 hours Yahoo had 65).
+    # (added 2026-12-01; Alpaca's feed had 1 TSLA headline in the 24 hours Yahoo had 65).
     extra_syms = list(dict.fromkeys(watch + [m["sym"] for m in gainers[:8] + losers[:8]]))[:30]
     since_s = w["since"].astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     newest = max(0, NEWS_SLICES.get(days, (5, 0))[0] - 1)
@@ -932,14 +1051,14 @@ def build_overview(days: int) -> dict:
             except Exception:
                 wl.append({"sym": s, "name": COINS[s]["name"], "crypto": True, "score": None, "why": []})
 
-    ed = earnings_now()
+    ed, guess = earnings_now(), earnings_estimated()
     today = datetime.now(NY).date()
     earn = []
     for s, d in sorted(ed.items(), key=lambda kv: kv[1]):
         d = date.fromisoformat(d)
         if d <= today + timedelta(days=30):
             m = ms.get(s) or metrics(s, daily_bars([s]).get(s), w)
-            earn.append({"sym": s, "name": name_of(s), "date": d.isoformat(), "price": m["price"] if m else None,
+            earn.append({"sym": s, "name": name_of(s), "date": d.isoformat(), "est": s in guess, "refn": m["refn"] if m else None, "price": m["price"] if m else None,
                          "chg": m["chg"] if m else None})
 
     with_about(wl + gainers + losers + up + down + earn)
@@ -1070,15 +1189,19 @@ def stock(sym: str, days: int = 30):
     df = daily_bars([sym]).get(sym)
     if df is None or df.empty:
         raise HTTPException(404, f"No prices for {sym}")
+    df = no_false_prints(sym, df)
     m = metrics(sym, df, w) or {}
     c = df["c"]
     perf = {}
+    perf_ref = {}                                            # the closes they count from, so the page can follow the live price
     for label, k in (("1D", 1), ("1W", 5), ("1M", 21), ("3M", 63), ("1Y", 252)):
         if len(c) > k:
             perf[label] = float(c.iloc[-1] / c.iloc[-1 - k] - 1)
+            perf_ref[label] = [float(c.iloc[-1 - k]), float(c.iloc[-k])]
     ytd = c[[d.year < c.index[-1].year for d in c.index]]
     if len(ytd):
         perf["YTD"] = float(c.iloc[-1] / ytd.iloc[-1] - 1)
+        perf_ref["YTD"] = [float(ytd.iloc[-1])] * 2
     fund = is_fund(sym)
     today = datetime.now(NY).date()
     spot = float(c.iloc[-1])
@@ -1088,7 +1211,7 @@ def stock(sym: str, days: int = 30):
         lambda: cache.get(("ne", sym, today), 6 * 3600, lambda: next_earnings(sym)))
 
     miv = iv_job.result()
-    items = [classify(n) for n in news_job.result()]
+    items = [dict(classify(n), source=publisher(n.get("url"))) for n in news_job.result()]
     if fund:                                                 # fund tickers collide with foreign listings (QQQ = Questcorp Mining)
         items = [n for n in items if re.search(rf"\b{re.escape(sym)}\b|\bETF\b|\bfund\b", n["headline"], re.I)]
     l = lean(m, items, detail=True) if m else {"score": None, "why": []}
@@ -1098,7 +1221,8 @@ def stock(sym: str, days: int = 30):
             ed = earn_job.result(timeout=4)
         except Exception:
             earn_wait = True
-    return {"sym": sym, "name": name_of(sym), "fund": fund, "price": spot, "chg": m.get("chg"), "days": days,
+    return {"sym": sym, "name": name_of(sym), "fund": fund, "price": spot, "chg": m.get("chg"), "refn": m.get("refn"), "days": days, "perf_ref": perf_ref,
+            "earnings_est": sym in earnings_estimated(),
             "news_from": news_from(w["since"]).isoformat(),
             "since": w["since"].isoformat(), "perf": perf, "hi52": m.get("hi52"), "lo52": m.get("lo52"),
             "sma50": m.get("sma50"), "sma200": m.get("sma200"), "dv20": m.get("dv20"), "earnings": ed,
@@ -1155,7 +1279,7 @@ def nasdaq_cached(sym: str) -> list[dict]:
 @app.get("/api/news/{sym}")
 @priority(1.4)
 def stock_news(sym: str, days: int = 30):
-    """Headlines for one stock from Benzinga (Alpaca), Yahoo Finance and Nasdaq.com, repeats removed (2026-12-01)."""
+    """Headlines for one stock from Alpaca's news feed, Yahoo Finance and Nasdaq.com, repeats removed (2026-12-01)."""
     sym = sym.strip().upper()
     if days not in SESSIONS:
         days = 30
@@ -1186,7 +1310,7 @@ def stock_news(sym: str, days: int = 30):
         c = classify(n)
         c["symbols"] = [s for s in c.get("symbols") or [] if s in known or s in INDEX_ETF]   # no private (.PVT), foreign
         c["tone"] = tone_of(c, sym)
-        c["source"] = "Benzinga" if (n.get("source") or "").lower() == "benzinga" and not n.get("via") else n.get("source")
+        c["source"] = n.get("source") if n.get("via") else publisher(n.get("url"))
         c["via"], c["approx"], c["video"] = n.get("via") or "Alpaca", bool(n.get("approx")), bool(n.get("video"))
         out.append(c)
     by = {}
@@ -1220,7 +1344,7 @@ def bars(sym: str, range: str = "1Y", tf: str = "", ext: int = 0):
         out, token = [], None
         while True:
             q = {"symbols": sym, "timeframe": frame, "start": iso(now - timedelta(days=start)), "end": iso(now),
-                 "limit": 10000, "adjustment": "all", "feed": "sip"}
+                 "limit": 10000, "adjustment": "split", "feed": "sip"}
             if token:
                 q["page_token"] = token
             js = api.get(f"{DATA}/v2/stocks/bars", q) or {}
@@ -1229,6 +1353,13 @@ def bars(sym: str, range: str = "1Y", tf: str = "", ext: int = 0):
             if not token:
                 return out
     rows = cache.get(("bars", sym, range, frame), 120, load)
+    if frame == "1Day" and rows:
+        ex = day_extremes(sym)
+
+        def true_bar(r):
+            h, l = ex.get(pd.Timestamp(r["t"]).tz_convert(NY).date(), (r["h"], r["l"]))
+            return dict(r, h=max(h, r["o"], r["c"]) if r["h"] > h * 1.01 else r["h"], l=min(l, r["o"], r["c"]) if r["l"] < l * 0.99 else r["l"])
+        rows = rows[:-6] + [true_bar(r) for r in rows[-6:]]
     if not rows:
         raise HTTPException(404, f"No prices for {sym}")
     stamped = [(pd.Timestamp(r["t"]).tz_convert(NY), r) for r in rows]
@@ -1240,7 +1371,7 @@ def bars(sym: str, range: str = "1Y", tf: str = "", ext: int = 0):
         # ATS: feed=boats, 15 minutes late on the free plan) trades it already and fills any 8 pm - 4 am bar the SIP lacks.
         def load_boats():
             js = api.get(f"{DATA}/v2/stocks/bars", {"symbols": sym, "timeframe": frame, "start": iso(now - timedelta(days=start)),
-                                                    "end": iso(now), "limit": 10000, "adjustment": "all", "feed": "boats"}) or {}
+                                                    "end": iso(now), "limit": 10000, "adjustment": "split", "feed": "boats"}) or {}
             return (js.get("bars") or {}).get(sym, [])
         try:
             have = {t_ for t_, _ in stamped}
@@ -1276,7 +1407,7 @@ def bars(sym: str, range: str = "1Y", tf: str = "", ext: int = 0):
             def load_iex():
                 js = api.get(f"{DATA}/v2/stocks/bars", {"symbols": sym, "timeframe": frame, "start": iso(fill_from),
                                                         "end": iso(datetime.now(timezone.utc)), "limit": 1000,
-                                                        "adjustment": "all", "feed": "iex"}) or {}
+                                                        "adjustment": "split", "feed": "iex"}) or {}
                 return (js.get("bars") or {}).get(sym, [])
             try:
                 for r in cache.get(("iexbars", sym, range, frame), 15, load_iex):
@@ -1307,7 +1438,7 @@ def bars(sym: str, range: str = "1Y", tf: str = "", ext: int = 0):
 # Market details, financials and an earnings chart, as on a broker's stock page, plus live quotes.
 def yinfo(sym: str) -> dict:
     """The few Yahoo fields the details card uses (12-hour cache)."""
-    keep = ("marketCap", "sharesOutstanding", "trailingPE", "forwardPE", "trailingEps", "forwardEps", "dividendRate",
+    keep = ("marketCap", "sharesOutstanding", "impliedSharesOutstanding", "financialCurrency", "trailingPE", "forwardPE", "trailingEps", "forwardEps", "dividendRate",
             "beta", "averageVolume", "quoteType", "currency", "totalRevenue", "profitMargins", "bookValue",
             "fundFamily", "totalAssets", "netExpenseRatio", "yield", "beta3Year",             # these five: funds
             "firstTradeDateMilliseconds", "firstTradeDateEpochUtc")                           # when it listed
@@ -1315,7 +1446,12 @@ def yinfo(sym: str) -> dict:
     def load():
         import yfinance as yf
         i = yf.Ticker(yahoo_sym(sym)).info or {}
-        return {k: i.get(k) for k in keep}
+        out = {k: i.get(k) for k in keep}
+        # Yahoo's sharesOutstanding is one share class: Dell's market cap came out at half of what it is (2026-12-22)
+        out["sharesOutstanding"] = i.get("impliedSharesOutstanding") or i.get("sharesOutstanding")
+        if not i.get("quoteType"):
+            raise LookupError("Yahoo gave no figures")     # not kept: asked again next time
+        return out
     try:
         return cache.get(("yinfo", sym), 12 * 3600, load)
     except Exception:
@@ -1331,11 +1467,13 @@ def revenue_series(sym: str) -> dict:
             q = tk.quarterly_income_stmt
             if q is not None and not q.empty:
                 periods = sorted(pd.Timestamp(c).date().isoformat() for c in q.columns)
-            if q is not None and "Total Revenue" in q.index:
-                s = q.loc["Total Revenue"].dropna().sort_index()
+            # Yahoo left out its "Total Revenue" row in December 2026; "Operating Revenue" is the same for most companies
+            total = next((r for r in ("Total Revenue", "Operating Revenue") if q is not None and r in q.index), None)
+            if total:
+                s = q.loc[total].dropna().sort_index()
                 out = [{"period": pd.Timestamp(d).date().isoformat(), "rev": float(v)} for d, v in s.tail(8).items()]
                 if "Net Income" in q.index:                       # profit margin over the last 4 quarters (2026-12-06)
-                    both = pd.DataFrame({"r": q.loc["Total Revenue"], "n": q.loc["Net Income"]}).dropna().sort_index().tail(4)
+                    both = pd.DataFrame({"r": q.loc[total], "n": q.loc["Net Income"]}).dropna().sort_index().tail(4)
                     if len(both) == 4:
                         ttm_rev, ttm_ni = float(both["r"].sum()), float(both["n"].sum())
         except Exception:
@@ -1346,9 +1484,19 @@ def revenue_series(sym: str) -> dict:
                 nxt = num(r.loc["0q", "avg"])
         except Exception:
             pass
-        return {"q": out, "next_est": nxt, "periods": periods, "ttm_rev": ttm_rev, "ttm_ni": ttm_ni}
+        got = {"q": out, "next_est": nxt, "periods": periods, "ttm_rev": ttm_rev, "ttm_ni": ttm_ni}
+        if not out:
+            raise LookupError(got)                           # nothing came: not kept for half a day, asked again in 10 minutes
+        return got
+    miss = cache.d.get(("rev0", sym))
+    if miss and time.time() - miss[0] < 600:
+        return miss[1]
     try:
         return cache.get(("rev", sym), 12 * 3600, load)
+    except LookupError as e:
+        with cache.lock:
+            cache.d[("rev0", sym)] = (time.time(), e.args[0])
+        return e.args[0]
     except Exception:
         return {"q": [], "next_est": None, "periods": []}
 
@@ -1388,11 +1536,12 @@ def details(sym: str):
     df = daily_bars([sym]).get(sym)
     if df is None or df.empty:
         raise HTTPException(404, f"No prices for {sym}")
+    df = no_false_prints(sym, df)
     today = datetime.now(NY).date()
     has_today = df.index[-1] == today
     bar = df.iloc[-1]
     prev = float(df["c"].iloc[-2] if has_today else df["c"].iloc[-1])
-    past = df.iloc[:-1] if has_today else df
+    past, yr = df.iloc[:-1] if has_today else df, last_52_weeks(df)
     asset = cache.get(("asset", sym), 24 * 3600, lambda: api.get(f"{TRADE}/assets/{sym}") or {})
     eps, fund = [], is_fund(sym)
     fin = dict(yinfo(sym))
@@ -1413,14 +1562,23 @@ def details(sym: str):
         eps = [{"date": r["time"][:10], "est": r.get("est"), "eps": r.get("eps"), "surprise": r.get("surprise"),
                 "listing": r.get("eps") is not None and before_listing(date.fromisoformat(r["time"][:10]), rs.get("periods") or [], listed)}
                for r in done + ahead]
+    # Yahoo's quarterly statements can miss the quarter just reported, while its 12-month revenue has it: the difference is
+    # that quarter (Micron's quarter to November 2026: $63.61B, as announced). Only when a report has come out since the last one.
+    q4, ttm = list(rs.get("q") or []), num(fin.get("totalRevenue"))
+    told = max((r["date"] for r in eps if r.get("eps") is not None), default=None)
+    if len(q4) >= 4 and ttm and told and (date.fromisoformat(told) - (end := date.fromisoformat(q4[-1]["period"]))).days > 75:
+        new = ttm - sum(x["rev"] for x in q4[-3:])
+        if 0.4 < new / q4[-1]["rev"] < 2.5 and abs(ttm / sum(x["rev"] for x in q4[-4:]) - 1) > 0.002:
+            nxt_end = (pd.Timestamp(end) + pd.offsets.MonthEnd(3)).date()
+            q4 = (q4 + [{"period": nxt_end.isoformat(), "rev": new, "worked": True}])[-8:]
     return clean({"sym": sym, "exchange": asset.get("exchange"), "name": asset.get("name") or name_of(sym),
                   "fractionable": asset.get("fractionable"), "today": bool(has_today),
                   "open": float(bar["o"]) if has_today else None, "high": float(bar["h"]) if has_today else None,
                   "low": float(bar["l"]) if has_today else None, "volume": float(bar["v"]) if has_today else None,
                   "prev_close": prev, "last_close": float(df["c"].iloc[-1]),
-                  "avg_volume": float(past["v"].tail(30).mean()), "hi52": float(df["h"].tail(252).max()),
-                  "lo52": float(df["l"].tail(252).min()), "fund": fund, "fin": fin,
-                  "eps": eps, "revenue": {"q": rs.get("q") or [], "next_est": rs.get("next_est")}})
+                  "avg_volume": float(past["v"].tail(30).mean()), "hi52": float(yr["h"].max()),
+                  "lo52": float(yr["l"].min()), "fund": fund, "fin": fin,
+                  "eps": eps, "revenue": {"q": q4, "next_est": rs.get("next_est")}})
 
 
 @app.get("/api/quote/{sym}")
@@ -1805,7 +1963,9 @@ def earnings_reports(sym: str) -> list[dict]:
     f = EARN_DIR / f"{sym}.json"
     try:
         js = json.loads(f.read_text(encoding="utf-8"))
-        if time.time() - js["saved"] < 7 * 86400:
+        # a week, but no longer than the next report: Micron's December report was missing for days (2026-12-22)
+        due = [t for r in js["rows"] if r.get("eps") is None and (t := pd.Timestamp(r["time"]).timestamp()) < time.time() - 3600 and t > time.time() - 30 * 86400]
+        if time.time() - js["saved"] < (4 * 3600 if due else 7 * 86400):
             return js["rows"]
     except Exception:
         pass
@@ -2029,6 +2189,24 @@ def insider_roster(sym: str) -> dict:
         return {"rows": [], "pct": None}
 
 
+def yahoo_holders(sym: str) -> dict:
+    """The largest institutions and funds Yahoo lists, in Nasdaq's form."""
+    import yfinance as yf
+    tk, rows = yf.Ticker(yahoo_sym(sym)), []
+    df = tk.institutional_holders
+    for _, x in (df.iterrows() if df is not None else []):
+        sh, ch = num(x.get("Shares")), num(x.get("pctChange")) or 0.0
+        if sh:
+            rows.append({"ownerName": str(x.get("Holder") or ""), "date": pd.Timestamp(x.get("Date Reported")).strftime("%m/%d/%Y"), "sharesHeld": sh,
+                         "sharesChange": sh - sh / (1 + ch) if ch > -1 else None, "sharesChangePCT": ch * 100})
+    pct = None
+    try:
+        pct = num(tk.major_holders.loc["institutionsPercentHeld"].iloc[0])
+    except Exception:
+        pass
+    return {"all_rows": rows, "ownershipSummary": {"SharesOutstandingPCT": {"value": f"{pct * 100:.2f}%"}} if pct else {}}
+
+
 @app.get("/api/holders/{sym}")
 @priority(1.3)
 def holders(sym: str):
@@ -2041,7 +2219,7 @@ def holders(sym: str):
         while True:
             r = requests.get(f"https://api.nasdaq.com/api/company/{sym}/institutional-holdings",
                              params={"limit": 1000, "offset": off, "type": "TOTAL", "sortColumn": "marketValue",
-                                     "sortOrder": "DESC"}, headers=NASDAQ_HEAD, timeout=(5, 40))
+                                     "sortOrder": "DESC"}, headers=NASDAQ_HEAD, timeout=(5, 20))
             r.raise_for_status()
             d = (r.json() or {}).get("data") or {}
             first = first if first is not None else d
@@ -2052,10 +2230,24 @@ def holders(sym: str):
             if not page or off >= (_n(ht.get("totalRecords")) or 0) or off >= 6000:
                 break
         return dict(first or {}, all_rows=rows)
+    note, top = None, False
     try:
+        if time.time() < NASDAQ_REST[0]:
+            raise ConnectionError("Nasdaq.com isn't answering")
         d = cache.get(("holders_all", sym), 12 * 3600, load)
-    except Exception as e:
-        raise HTTPException(503, f"Nasdaq didn't return holder data ({type(e).__name__}); try again later.")
+        if d.get("all_rows"):
+            _disk_save(f"holders_{sym}.json", d)
+    except Exception:
+        # Nasdaq.com often takes too long (2026-12-22): the copy from last time (these filings are quarterly), or Yahoo's largest ten
+        NASDAQ_REST[0] = max(NASDAQ_REST[0], time.time() + 300)
+        hit = _disk_load(f"holders_{sym}.json")
+        if hit and time.time() - hit[0] < 60 * 86400:
+            d, note = hit[1], f"Nasdaq.com isn't answering, so this is the list saved on {datetime.fromtimestamp(hit[0], NY):%b} {datetime.fromtimestamp(hit[0], NY).day}."
+        else:
+            d = cache.get(("holders_yahoo", sym), 6 * 3600, lambda: yahoo_holders(sym))
+            note, top = "Nasdaq.com, which has every holder, isn't answering: these are only the largest, from Yahoo Finance.", True
+            if not d.get("all_rows"):
+                raise HTTPException(503, "Neither Nasdaq.com nor Yahoo returned holder data; try again later.") from None
     ins = insider_roster(sym)
     summ = d.get("ownershipSummary") or {}
     out_m = _n((summ.get("ShareoutstandingTotal") or {}).get("value"))
@@ -2074,7 +2266,7 @@ def holders(sym: str):
     insiders = [dict(r, pct=r["shares"] / shares_out if shares_out else None) for r in ins["rows"]]
     act = {r.get("positions"): {"holders": _n(r.get("holders")), "shares": _n(r.get("shares"))}
            for part in ("activePositions", "newSoldOutPositions") for r in ((d.get(part) or {}).get("rows") or [])}
-    return clean({"sym": sym, "as_of": latest, "inst_pct": (_n((summ.get("SharesOutstandingPCT") or {}).get("value")) or 0) / 100 or None,
+    return clean({"sym": sym, "as_of": latest, "note": note, "top": top, "inst_pct": (_n((summ.get("SharesOutstandingPCT") or {}).get("value")) or 0) / 100 or None,
                   "insiders_pct": ins.get("pct"), "shares_out": shares_out, "rows": current, "insiders": insiders, "active": act,
                   "stale": sum(1 for r in rows if r["date"] != latest)})
 
@@ -2093,14 +2285,15 @@ BTC_RECORD = ("Tested Mar 2021 - Nov 2026 in a spot Bitcoin ETF at 3:55 pm (scri
               "drop, vs +5.7%/yr for holding. Most of the gain over trading on a crypto app came from the ETF's lower costs, not the timing.")
 
 
-def ohlc_daily(sym: str) -> pd.DataFrame:
-    """Split- and dividend-adjusted daily bars since 2016 (SIP, ~16 min delayed), cached 30 minutes."""
+def ohlc_daily(sym: str, adjustment: str = "all") -> pd.DataFrame:
+    """Daily bars since 2016 (SIP, ~16 min delayed), cached 30 minutes. "all": adjusted for splits and dividends, for returns;
+    "split": the prices really traded."""
     def load():
         out, token = [], None
         end = iso(datetime.now(timezone.utc) - timedelta(minutes=16))
         while True:
             p = {"symbols": sym, "timeframe": "1Day", "start": "2016-01-01T00:00:00Z", "end": end, "limit": 10000,
-                 "adjustment": "all", "feed": "sip"}
+                 "adjustment": adjustment, "feed": "sip"}
             if token:
                 p["page_token"] = token
             js = api.get(f"{DATA}/v2/stocks/bars", p) or {}
@@ -2113,7 +2306,7 @@ def ohlc_daily(sym: str) -> pd.DataFrame:
         ix = pd.to_datetime([r["t"] for r in out], utc=True).tz_convert(NY).tz_localize(None).normalize()
         df = pd.DataFrame({k: [float(r[k]) for r in out] for k in ("o", "h", "l", "c")}, index=ix)
         return df[~df.index.duplicated(keep="last")]
-    return cache.get(("ohlc", sym), 1800, load)
+    return cache.get(("ohlc", sym, adjustment), 1800, load)
 
 
 def bounce_replay(df: pd.DataFrame, cost: float) -> dict:
@@ -2713,7 +2906,7 @@ def crypto_yahoo() -> dict:
 def clipped(bars: dict) -> dict:
     """Alpaca's intraday bars with each finished day's wicks held to that day's market-wide range (Yahoo's daily bars)."""
     y = crypto_yahoo()
-    return {k: crypto.clip(rows, crypto.day_ranges((y["rows"].get(k) or [])[-45:], y["at"])) for k, rows in bars.items()}
+    return {k: crypto.no_spikes(crypto.clip(rows, crypto.day_ranges((y["rows"].get(k) or [])[-45:], y["at"]))) for k, rows in bars.items()}
 
 
 def crypto_5min() -> dict:
@@ -3026,7 +3219,7 @@ def prewarm_watchlist(loop: int) -> None:
 
 
 def yahoo_live() -> None:
-    """Yahoo's stories for the watchlist and today's biggest movers into the live news panel (Benzinga stays the fast
+    """Yahoo's stories for the watchlist and today's biggest movers into the live news panel (Alpaca's feed stays the fast
     source; Yahoo is read every few minutes)."""
     syms = list(load_watch())
     hit = cache.d.get(("overview", 1))

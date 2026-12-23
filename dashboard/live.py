@@ -2,7 +2,7 @@
 
 Sources
   - US, plus the big Canadian companies that also trade in New York: Alpaca's real-time news stream, which carries
-    Benzinga's feed (wss://stream.data.alpaca.markets/v1beta1/news). Headlines arrive within seconds. At start-up and
+    Alpaca's news feed (wss://stream.data.alpaca.markets/v1beta1/news). Headlines arrive within seconds. At start-up and
     after a dropped connection the gap is filled from Alpaca's news archive.
   - Canada: Cision's Canadian newswire (newswire.ca) RSS feed, read every 30 s on weekdays 7 am - 7 pm ET and every
     2 minutes otherwise, while the dashboard is open. Most TSX-listed companies publish their releases there;
@@ -34,6 +34,7 @@ import pandas as pd
 import requests
 
 from .crypto import COINS, change_24h
+from .morenews import publisher
 
 NY = ZoneInfo("America/New_York")
 WS_URL = "wss://stream.data.alpaca.markets/v1beta1/news"
@@ -65,7 +66,7 @@ CA_EX = {"TSX": "TSX", "TSX Venture Exchange": "TSXV", "TSX Venture": "TSXV", "T
          "CSE": "CSE", "Cboe Canada": "NEO", "NEO Exchange": "NEO", "NEO": "NEO"}
 YAHOO_SUFFIX = {"TSX": ".TO", "TSXV": ".V", "CSE": ".CN", "NEO": ".NE"}
 CA_KEY = (".TO", ".V", ".CN", ".NE")                          # quote keys ending in these are Canadian listings (Yahoo)
-TSX_CLASS = re.compile(r"^[A-Z]{1,5}\.(?:A|B|UN|U|PR\.[A-Z])$")  # Benzinga sometimes tags TSX share classes: RCI.A, BEP.UN
+TSX_CLASS = re.compile(r"^[A-Z]{1,5}\.(?:A|B|UN|U|PR\.[A-Z])$")  # the feed sometimes tags TSX share classes: RCI.A, BEP.UN
 
 
 def _iso(t: datetime) -> str:
@@ -236,7 +237,7 @@ class LiveNews:
         self.q = Quotes(get, active)
         self.items: deque = deque(maxlen=KEEP)
         self.seen: dict[str, int] = {}
-        self.heads: dict[str, int] = {}                        # one story, one row: Benzinga articles also reach Yahoo
+        self.heads: dict[str, int] = {}                        # one story, one row: the feed's articles also reach Yahoo
         self.seq = 0
         self.lock = threading.Lock()
         self.status = {"us": {"state": "starting"}, "ca": {"state": "starting"}}
@@ -275,7 +276,7 @@ class LiveNews:
         t = n.get("created_at") or n.get("updated_at") or _iso(datetime.now(timezone.utc))
         c = self.classify(n)
         self._add({"key": f"bz:{n.get('id')}", "t": t, "h": html.unescape(n.get("headline") or "").strip(),
-                   "u": n.get("url"), "src": "Benzinga", "us": list(c.get("symbols") or []), "ca": [],
+                   "u": n.get("url"), "src": publisher(n.get("url")), "us": list(c.get("symbols") or []), "ca": [],
                    "tag": c.get("tag"), "tone": c.get("tone"), "sum": (n.get("summary") or "")[:300]})
         try:
             tt = datetime.fromisoformat(t.replace("Z", "+00:00"))
@@ -429,7 +430,7 @@ class LiveNews:
         for s in it["us"]:
             if s in used:
                 continue
-            if s not in names and s in u.tsx:                  # a TSX 60 symbol in a Benzinga tag (dotted tags like
+            if s not in names and s in u.tsx:                  # a TSX 60 symbol in a feed tag (dotted tags like
                                                                # ADDT.B can be Swedish, so only known Toronto members)
                 us = u.us_of.get(s)
                 if us and us not in used:

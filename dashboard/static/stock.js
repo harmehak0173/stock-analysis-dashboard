@@ -273,25 +273,27 @@ async function loadInfo() {
   $('sym').textContent = d.sym; $('name').textContent = d.name;
   $('px').textContent = money(d.price); $('px').dataset.lp = d.sym; delete $('px').dataset.px;
   const ref = d.chg != null ? d.price / (1 + d.chg) : '';
+  const lw = refAttrs(d.sym, ref, d.refn, d.last);
   $('pxchg').innerHTML = `<span data-l24="${esc(d.sym)}" data-nd="2"><span class="faint">—</span></span> <span class="muted">24 hours</span>`
-    + ` &nbsp;<span data-lw="${esc(d.sym)}" data-ref="${ref}" data-nd="2">${chg(d.chg, 2)}</span> <span class="muted">over ${w}</span><span class="livebadge off" id="pxlive"></span>`;
-  topQuote(d.sym, d.price, `<span data-lw="${esc(d.sym)}" data-ref="${ref}" data-nd="2">${chg(d.chg, 2)}</span><span class="tq-w">${Object.fromEntries(TFS)[d.days]}</span>`);
+    + ` &nbsp;<span ${lw} data-nd="2">${chg(d.chg, 2)}</span> <span class="muted">over ${w}</span><span class="livebadge off" id="pxlive"></span>`;
+  topQuote(d.sym, d.price, `<span ${lw} data-nd="2">${chg(d.chg, 2)}</span><span class="tq-w">${Object.fromEntries(TFS)[d.days]}</span>`);
   setWatch(d.watched);
   const pos = d.hi52 > d.lo52 ? (d.price - d.lo52) / (d.hi52 - d.lo52) * 100 : 50;
   const k = (l, v, t) => `<div class="kpi"><div class="l">${t ? tipSpan(l, t) : esc(l)}</div><div class="v">${v}</div></div>`;
   const PERF_TIP = {'1D': 'since the previous close', '1W': 'over the last week', '1M': 'over the last month', '3M': 'over the last 3 months',
     'YTD': 'since the last close of last year', '1Y': 'over the last year'};
   $('kpis').innerHTML = [
-    k('Change · ' + w, `<span data-lw="${esc(d.sym)}" data-ref="${ref}">${chg(d.chg)}</span>`, 'The price change over the window chosen at the top.'),
+    k('Change · ' + w, `<span ${lw}>${chg(d.chg)}</span>`, 'The price change over the window chosen at the top, dividends not counted.'),
     ...['1D', '1W', '1M', '3M', 'YTD', '1Y'].filter(x => d.perf[x] != null && x !== {1: '1D', 7: '1W', 30: '1M', 90: '3M', 365: '1Y'}[d.days])
-      .map(x => k(x, x === '1D' ? `<span data-lc="${esc(d.sym)}" data-nd="1">${chg(d.perf[x])}</span>` : chg(d.perf[x]), 'The price change ' + PERF_TIP[x] + '.')),
+      .map(x => k(x, x === '1D' ? `<span data-lc="${esc(d.sym)}" data-nd="1">${chg(d.perf[x])}</span>`
+        : `<span ${d.perf_ref && d.perf_ref[x] ? refAttrs(d.sym, d.perf_ref[x][0], d.perf_ref[x][1], d.last) : ''}>${chg(d.perf[x])}</span>`, 'The price change ' + PERF_TIP[x] + ', dividends not counted.')),
     `<div class="kpi"><div class="l">${tipSpan('52-week range', "The lowest and highest prices of the last 52 weeks; the dot shows where today's price sits.")}</div><div class="v num" style="font-size:13px">${money(d.lo52)} – ${money(d.hi52)}</div><div class="rangebar"><i style="left:${pos.toFixed(1)}%"></i></div></div>`,
     k('50-day average', money(d.sma50), 'The average closing price of the last 50 trading days.'),
     k('200-day average', money(d.sma200), 'The average closing price of the last 200 trading days.'),
     k('Avg daily $ traded', compact(d.dv20), TIPS['Avg daily $ traded']),
     k('Expected move · ' + w, d.em ? `±${(d.em * 100).toFixed(1)}%` : '—', 'The move option prices imply over the window chosen at the top, up or down.'),
     k('Implied volatility', d.iv ? (d.iv * 100).toFixed(0) + '%' : '—', 'The yearly swing that at-the-money options about a month out assume. Higher means the market expects bigger moves.'),
-    k('Next earnings', `<span id="kEarn">${d.earnings ? dayLabel(d.earnings) : d.fund ? '—' : d.earnings_pending ? '<span class="faint">checking…</span>' : '<span class="faint" title="Yahoo has no date yet">Not set yet</span>'}</span>`, 'The date of the next quarterly report (Yahoo Finance\'s calendar).'),
+    k('Next earnings', `<span id="kEarn">${d.earnings ? dayLabel(d.earnings) + (d.earnings_est ? ' <span class="faint">est.</span>' : '') : d.fund ? '—' : d.earnings_pending ? '<span class="faint">checking…</span>' : '<span class="faint" title="Yahoo has no date yet">Not set yet</span>'}</span>`, 'The date of the next quarterly report (Yahoo Finance\'s calendar). “est.” means the company hasn\'t announced it yet: the estimate can be off by a week or two.'),
   ].join('');
   $('leanSub').textContent = 'Headlines and analyst calls over ' + w;
   $('lean').innerHTML = d.fund ? '<div class="note">Funds are not scored: the lean is meant for single companies.</div>'
@@ -315,7 +317,7 @@ function leanParts(L, w) {
   if (!L.items.length) return parts + `<div class="note" style="margin-top:8px">No headline over ${esc(w)} had a clear tone${L.n ? ` (${pl(L.n, 'headline', 'headlines')} read, none positive or negative)` : ''}.</div>`;
   const rows = L.items.map(n => `<div class="lean-i"><span class="lean-s ${n.tone > 0 ? 'up' : 'down'}">${n.tone > 0 ? '+1' : '−1'}</span>
       <div><a href="${esc(n.u || '#')}" target="_blank" rel="noopener">${esc(n.h)}</a>
-        <div class="faint">${when(n.t)} · ${esc(n.src || 'Benzinga')}${n.analyst ? ' · analyst call' : ''}</div></div></div>`).join('');
+        <div class="faint">${when(n.t)} · ${esc(n.src || 'fiscal.ai')}${n.analyst ? ' · analyst call' : ''}</div></div></div>`).join('');
   return parts + `<div class="lean-list">${rows}</div>`
     + (L.neutral ? `<div class="note" style="margin-top:6px">${pl(L.neutral, 'other headline', 'other headlines')} over ${esc(w)} had no clear tone and did not count.</div>` : '');
 }
@@ -386,8 +388,8 @@ LQ.listeners.push(r => {
 function drawNews() {
   const d = S.news; if (!d) return;
   const by = d.by_source || {};
-  $('newsSub').textContent = `${d.total} headlines over ${TF_WORDS[d.days]} · Benzinga ${by.Alpaca || 0}, Yahoo ${by.Yahoo || 0}, Nasdaq ${by.Nasdaq || 0}`
-    + (Date.parse(d.news_from) > Date.parse(d.since) + 864e5 ? ` · Benzinga's archive starts ${when(d.news_from)}` : '')
+  $('newsSub').textContent = `${d.total} headlines over ${TF_WORDS[d.days]} · Alpaca's feed ${by.Alpaca || 0}, Yahoo ${by.Yahoo || 0}, Nasdaq ${by.Nasdaq || 0}`
+    + (Date.parse(d.news_from) > Date.parse(d.since) + 864e5 ? ` · that feed's archive starts ${when(d.news_from)}` : '')
     + (d.days > 1 ? ' · Yahoo and Nasdaq give their latest stories only' : '');
   toneButtons();
   const items = d.items.filter(n => (S.tag === 'All' || n.tag === S.tag) && (S.tone === 'all' || (S.tone === 'p' ? n.tone > 0 : n.tone < 0)));
@@ -690,7 +692,7 @@ function drawHolders() {
   $('holdSub').textContent = (d.as_of ? `Institutions on ${dayYear(d.as_of)} from 13F filings (filed up to 45 days after the quarter ends)` : 'Institutions from 13F filings')
     + ' · insiders from their latest Form 4';
   const own = [];
-  if (d.inst_pct) own.push(`institutions own <b>${pctN(d.inst_pct)}</b> of ${esc(d.sym)} (${inst.length.toLocaleString()} holders)`);
+  if (d.inst_pct) own.push(`institutions own <b>${pctN(d.inst_pct)}</b> of ${esc(d.sym)} (${d.top ? `the ${inst.length} largest are listed` : `${inst.length.toLocaleString()} holders`})`);
   if (d.insiders_pct != null) own.push(`insiders <b>${pctN(d.insiders_pct)}</b>`);
   $('holdSum').innerHTML = !all.length ? '<span class="muted">No holder data for this symbol.</span>'
     : (own.length ? own.join(', ').replace(/^./, ch => ch.toUpperCase()) + '.' : '')
@@ -716,7 +718,7 @@ function drawHolders() {
       <td class="r num" data-v="${r.date ? Date.parse(r.date) : ''}">${r.date ? dayYear(r.date) : '—'}</td></tr>`).join('')
     || `<tr><td colspan="8" class="empty">${all.length ? 'No holder matches.' : 'No holder data.'}</td></tr>`;
   if (!tb._s) { sortable(tb); tb._s = 1; }
-  $('holdNote').innerHTML = `Institutions: every fund manager that filed a 13F for the latest quarter, with its position at the quarter's end (Nasdaq).
+  $('holdNote').innerHTML = `${d.note ? `<b>${esc(d.note)}</b> ` : ''}Institutions: ${d.top ? 'the largest fund managers' : 'every fund manager that filed a 13F for the latest quarter'}, with ${d.top ? 'their positions' : 'its position'} at the quarter's end (${d.top ? 'Yahoo Finance' : 'Nasdaq'}).
     Insiders: officers, directors and owners of 10% or more, with the shares they reported holding directly and indirectly (Yahoo Finance),
     plus anyone else with a Form 4 filing in the last 2 years, with the shares they owned after it. Each insider's latest trade with its price,
     and the average price of their open-market buys, come from those Form 4 filings (OpenInsider).
@@ -781,7 +783,8 @@ function countRating(r) {
   const s = Object.keys(w).reduce((a, k) => a + w[k] * (r[k] || 0), 0) / n;
   return {score: s, n, word: s < 1.5 ? 'Strong Buy' : s < 2.5 ? 'Buy' : s < 3.5 ? 'Hold' : s < 4.5 ? 'Sell' : 'Strong Sell'};
 }
-const usd = x => x == null ? '—' : '$' + x.toFixed(2);
+const usd = (x, cur) => x == null ? '—' : (x < 0 ? '−' : '') + (cur && cur !== 'USD' ? cur + ' ' : '$') + Math.abs(x).toFixed(2);
+const inCur = (txt, cur) => cur && cur !== 'USD' ? txt.replace('$', cur + ' ') : txt;
 function callCell(c) {
   const cls = c.action === 'Upgrade' ? 'up' : c.action === 'Downgrade' ? 'down' : 'muted';
   return `<span class="call ${cls}">${esc(c.action)}</span>`;
@@ -833,14 +836,14 @@ async function loadAnalysts() {
     const e = eps.find(x => x.period === p) || {}, r = rev.find(x => x.period === p) || {};
     if (e.avg == null && r.avg == null) return '';
     return `<tr><td>${esc(e.label || r.label || p)}${perDates(p) ? `<div class="rng per">${perDates(p)}</div>` : ''}</td>
-      <td class="r num">${usd(e.avg)}<div class="rng">${e.low != null ? usd(e.low) + ' – ' + usd(e.high) : ''}</div></td>
-      <td class="r num">${usd(e.yearAgoEps)}</td><td class="r">${e.growth != null ? chg(e.growth, 0) : '—'}</td>
-      <td class="r num">${r.avg != null ? compact(r.avg) : '—'}<div class="rng">${r.low != null ? compact(r.low) + ' – ' + compact(r.high) : ''}</div></td>
+      <td class="r num">${usd(e.avg, e.currency)}<div class="rng">${e.low != null ? usd(e.low, e.currency) + ' – ' + usd(e.high, e.currency) : ''}</div></td>
+      <td class="r num">${usd(e.yearAgoEps, e.currency)}</td><td class="r">${e.growth != null ? chg(e.growth, 0) : '—'}</td>
+      <td class="r num">${r.avg != null ? inCur(compact(r.avg), r.currency) : '—'}<div class="rng">${r.low != null ? inCur(compact(r.low), r.currency) + ' – ' + inCur(compact(r.high), r.currency) : ''}</div></td>
       <td class="r">${r.growth != null ? chg(r.growth, 0) : '—'}</td><td class="r num">${e.numberOfAnalysts ?? r.numberOfAnalysts ?? '—'}</td></tr>`;
   }).join('');
   const tr = (d.eps_trend || []).find(x => x.period === '0y');
   const trend = tr && tr.current && tr['90daysAgo'] ? `<div class="note" style="margin-top:8px">Analysts' estimate of this fiscal year's earnings
-    per share${PE['0y'] ? ` (the year ending ${monYr(PE['0y'])})` : ''}: <b>${usd(tr.current)}</b> now, ${usd(tr['30daysAgo'])} a month ago and ${usd(tr['90daysAgo'])} three months ago
+    per share${PE['0y'] ? ` (the year ending ${monYr(PE['0y'])})` : ''}: <b>${usd(tr.current, tr.currency)}</b> now, ${usd(tr['30daysAgo'], tr.currency)} a month ago and ${usd(tr['90daysAgo'], tr.currency)} three months ago
     (${pctTxt(tr.current / tr['90daysAgo'] - 1, 0)}).</div>` : '';
   const calls = (d.calls || []).slice(0, 12).map(c => `<tr><td class="num">${dayYear(c.date)}</td><td>${c.url ? `<a class="link" href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.headline || '')}">${esc(c.firm)}</a>` : esc(c.firm || '')}</td><td>${callCell(c)}</td>
       <td>${c.from && c.from !== c.to ? `<span class="faint">${esc(c.from)} →</span> ` : ''}${esc(c.to || '')}</td>
@@ -865,7 +868,7 @@ async function loadAnalysts() {
   parts.push(`<div class="note" style="margin-top:12px">Targets and ratings are analysts' opinions about the next 12 months, shown as information:
     this dashboard hasn't tested them as a buy/sell signal, and the record above is for ${esc(SYM)} alone (a stock that rose a lot makes past targets look
     too low; one that fell makes them look too high). Sources: Yahoo Finance (targets, ratings, estimates, each firm's older calls), headlines via Alpaca (newer calls), Alpaca's split-adjusted
-    prices (the record), Benzinga headlines via Alpaca since ${dayYear(d.news_from)} (company forecasts). Averages checked ${when(d.updated)} ET, headlines every 10 minutes.
+    prices (the record), headlines from Alpaca's feed since ${dayYear(d.news_from)} (company forecasts). Averages checked ${when(d.updated)} ET, headlines every 10 minutes.
     Other sites can show different figures: they count different analysts (with a target or with a rating, this month or the last three),
     read them on different days, and label the average their own way. Here "Strong Buy" means Yahoo's average score is under 1.5; some sites
     say "Strong Buy" whenever most ratings are buys. Yahoo's average rating and its monthly counts come from different data sets, so they
@@ -925,14 +928,14 @@ function drawDetails() {
     row('Yield', f.yield != null ? pctN(f.yield, 2) : '—', 'Distributions over the last 12 months ÷ the price'),
     row('Beta, 3 years', f.beta3Year != null ? f.beta3Year.toFixed(2) : '—', 'How much it moved with the S&P 500: 1.2 means about 1.2 times as much'),
   ] : [
-    row('Market cap', '—', 'Shares outstanding × the live price', 'dCap'),
-    row('Shares outstanding', big(f.sharesOutstanding), 'All the shares the company has issued, held by everyone.'),
+    row('Market cap', '—', 'All shares outstanding, every class × the live price', 'dCap'),
+    row('Shares outstanding', big(f.sharesOutstanding), 'All the shares the company has issued, of every class, held by everyone.'),
     row('P/E ratio', '—', "The live price ÷ the last 12 months' earnings per share", 'dPE'),
     row('Forward P/E', '—', "The live price ÷ analysts' estimate of earnings per share over the next 12 months", 'dFPE'),
     row('EPS, last 12 months', f.trailingEps != null ? (f.trailingEps < 0 ? '−$' : '$') + Math.abs(f.trailingEps).toFixed(2) : '—', 'Earnings per share'),
     row('Dividend yield', '—', 'The yearly dividend ÷ the live price', 'dDiv'),
     row('Beta', f.beta != null ? f.beta.toFixed(2) : '—', 'How much it moved with the S&P 500 over 5 years: 1.5 means about 1.5 times as much'),
-    row('Revenue, last 12 months', f.totalRevenue ? '$' + big(f.totalRevenue) : '—', 'Total sales over the last four reported quarters.'),
+    row('Revenue, last 12 months', f.totalRevenue ? inCur('$' + big(f.totalRevenue), f.financialCurrency) : '—', 'Total sales over the last four reported quarters.'),
     row('Profit margin', f.profitMargins != null ? pctN(f.profitMargins) : '—', 'Profit ÷ revenue over the last 12 months'),
   ];
   $('det').innerHTML = `<div class="dt-cols${d.fund ? ' fund' : ''}"><div><h3 class="sub-h dt-h">Market details</h3>${mkt.join('')}</div>
@@ -1007,7 +1010,8 @@ function epsChart(rows) {
 }
 function revChart(r) {
   const q = r.q || [];
-  if (!q.length) return '<div class="empty">No revenue history for this stock.</div>';
+  if (!q.length) return '<div class="empty">Yahoo Finance gave no revenue history for this stock.</div>';
+  const cur = ((S.det || {}).fin || {}).financialCurrency, kmb = v => inCur(window.kmb(v), cur);
   const items = q.map(x => ({l: monYY(x.period), v: x.rev, d: x.period}));
   if (r.next_est) items.push({l: 'next (est.)', v: r.next_est, est: 1});
   const W = svgW(), H = 230, pl = 62, pr = 10, pt = 20, pb = 42;
@@ -1024,7 +1028,7 @@ function revChart(r) {
       ${yoy != null ? `<text x="${x.toFixed(1)}" y="${H - 9}" text-anchor="middle" class="ax ${yoy >= 0 ? 'upf' : 'dnf'}">${yoy >= 0 ? '+' : ''}${(yoy * 100).toFixed(0)}% y/y</text>` : ''}`;
   });
   return `<svg class="earnsvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Revenue each quarter">${s}</svg>
-    <div class="note">Revenue each quarter (labels are the months the quarters ended; y/y: against the same quarter a year before)${r.next_est ? ", and Wall Street's average estimate for the quarter reported next (dashed)" : ''}. Source: Yahoo Finance.</div>`;
+    <div class="note">Revenue each quarter (labels are the months the quarters ended; y/y: against the same quarter a year before)${cur && cur !== 'USD' ? `, in ${esc(cur)}, the currency the company reports in` : ''}${r.next_est ? ", and Wall Street's average estimate for the quarter reported next (dashed)" : ''}. ${q.some(x => x.worked) ? `Yahoo's table doesn't have the quarter ended ${monYY(q.find(x => x.worked).period)} yet: it is the 12-month revenue less the three quarters before. ` : ''}Source: Yahoo Finance.</div>`;
 }
 
 // ---------------------------------------------------------------- watchlist panel beside the chart (2026-12-01)

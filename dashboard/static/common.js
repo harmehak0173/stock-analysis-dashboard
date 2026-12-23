@@ -335,6 +335,10 @@ function lqSet(main, more, focus) {
   LQ.main = new Set((main || []).filter(Boolean)); LQ.more = new Set((more || []).filter(Boolean));
   if (focus !== undefined) LQ.focus = focus || '';
 }
+// The trading day a trade belongs to: 8 pm to 8 pm, New York
+const NY_DAY = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'});
+const tradeDay = t => NY_DAY.format(new Date(Date.parse(t) + 4 * 3600e3));
+const refAttrs = (sym, ref, refn, last) => `data-lw="${esc(sym)}" data-ref="${ref ?? ''}" data-refn="${refn ?? ''}" data-last="${last ?? ''}"`;
 function lqApply(root) {
   const r = root || document;
   r.querySelectorAll('[data-lp]').forEach(el => {
@@ -352,7 +356,12 @@ function lqApply(root) {
     const q = LQ.data[el.dataset.lc]; if (q && q.chg != null) el.innerHTML = chg(q.chg, +(el.dataset.nd || 2));
   });
   r.querySelectorAll('[data-lw]').forEach(el => {
-    const q = LQ.data[el.dataset.lw], ref = +el.dataset.ref; if (q && ref > 0) el.innerHTML = chg(q.p / ref - 1, +(el.dataset.nd || 1));
+    const q = LQ.data[el.dataset.lw]; if (!q) return;
+    // a trade of the next trading day (from 8 pm) counts from one session later: "1 day" is always since the last close
+    const next = el.dataset.last && q.t && tradeDay(q.t) > el.dataset.last;
+    if (next && !el.dataset.refn) return;                    // the movers of a finished session keep that session's change
+    const ref = +(next ? el.dataset.refn : el.dataset.ref);
+    if (ref > 0) el.innerHTML = chg(q.p / ref - 1, +(el.dataset.nd || 1));
   });
   r.querySelectorAll('[data-er]').forEach(el => {                 // the expected range moves with the price
     const q = LQ.data[el.dataset.er], em = +el.dataset.move, side = +el.dataset.side; if (!q || !(em > 0)) return;
@@ -459,12 +468,14 @@ const tipTh = (label, cls) => `<th${cls ? ` class="${cls}"` : ''}>${tipSpan(labe
 // means different things in different tables, otherwise just "Heading". Tables drawn later get theirs as they appear.
 Object.assign(TIPS, {
   "Price": "The latest price: live from IEX while stocks trade, otherwise the last close.",
-  "Change": "How much the price moved over the window chosen at the top (1D, 7D, 30D, 90D or 1Y).",
+  "Change": "How much the price moved over the window chosen at the top (1D, 7D, 30D, 90D or 1Y), dividends not counted. 1D is since the last official close.",
+  "gainT:Change": "How much the price moved over the window chosen at the top. Overnight and before the open this stays the last session's move.",
+  "loseT:Change": "How much the price moved over the window chosen at the top. Overnight and before the open this stays the last session's move.",
   "watchT:Expected move": "The average move option prices imply over the window chosen at the top, up or down, and the range that gives around the latest price.",
   "gainT:Expected move": "The average move option prices imply over the window chosen at the top, up or down, and the range that gives around the latest price.",
   "loseT:Expected move": "The average move option prices imply over the window chosen at the top, up or down, and the range that gives around the latest price.",
   "earnT:Expected move": "The move option prices imply from now until the first options expiry after the report, up or down.",
-  "earnT:Date": "The day the company reports its results.",
+  "earnT:Date": "The day the company reports its results. “est.” means the company hasn't announced it yet: Yahoo's estimate can be off by a week or two.",
   "Lean": "Headline tone plus analyst upgrades, downgrades and target changes over the window, from −4 (all negative) to +4 (all positive). It describes the news: tested May to December 2026, it did not predict moves. Funds are not scored.",
   "Latest headline": "The newest headline about this stock in the window. Click it to read the story.",
   "Avg daily $ traded": "The average dollar value traded each day over the last 20 sessions: how easy the stock is to buy and sell.",

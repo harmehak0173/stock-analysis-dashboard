@@ -34,7 +34,7 @@ It uses free data: an [Alpaca](https://alpaca.markets) account for prices and ne
 ## Highlights
 
 - **Live prices:** real-time trades for up to 30 symbols on screen, updated every 2 seconds while the market trades. After the close and overnight (8 pm – 4 am ET), a newer trade on another exchange or in the overnight session replaces IEX's last one, about 15 minutes late, and the page says which you're seeing.
-- **News in seconds** from Benzinga (through Alpaca's live stream), Yahoo Finance, Nasdaq.com and Canadian press releases. Repeats are removed, and every story is tagged and given a positive or negative tone.
+- **News in seconds** from Alpaca's live stream, Yahoo Finance, Nasdaq.com and Canadian press releases. Repeats are removed, and every story is tagged and given a positive or negative tone.
 - **A stock page modelled on a broker's:**
   - a chart with intervals, pre/after-hours bars, moving averages, volume and lines you draw;
   - market details and financials;
@@ -171,7 +171,7 @@ Every test included trading costs. Rules and pass marks were fixed before lookin
 | Index tiles | SPY, QQQ, IWM and DIA with a mini chart of the window chosen at the top | live prices; charts on load |
 | Watchlist | Live price, change over the last 24 hours (pre-market, after-hours and overnight trades count), change over the window (1D, 7D, 30D, 90D, 1Y), expected move from option prices, the lean score and the latest headline. Add a stock in the box; remove it with ×. | live prices; lists every 8 min |
 | Live news | Every headline within seconds, filtered to Top stocks (S&P 100, Nasdaq-100, TSX 60, your watchlist and the day's movers), US, Canada, Crypto, Watchlist or All. Each item shows its tickers' moves today. | every 3 s |
-| Top gainers / losers | The biggest movers over the window among liquid stocks ($5+, $50M+ traded a day, funds left out), with their expected move and dollar volume | every 8 min |
+| Top gainers / losers | The biggest movers over the window among all US-listed companies trading $50M+ a day ($5+, funds left out; about 1,500 are followed), with their expected move and dollar volume | every 8 min |
 | Headlines | All headlines for the watchlist and the day's movers, filtered by category (deal, analyst, results…) and tone. Switch between all stocks and your watchlist only, or type a ticker in the filter box for one stock. | every 8 min |
 | Earnings calendar | Who reports in the coming days, with the move option prices imply up to the first expiry after the report | daily |
 | Leaning up / down | The stocks with the most positive and most negative headlines and analyst calls over the window (from −4 to +4) | every 8 min |
@@ -237,7 +237,7 @@ There is **no buy/sell signal** for coins: hourly trading rules and buying dips 
 
 | What | Source | How |
 |---|---|---|
-| Live news (US) | Benzinga, through Alpaca | Alpaca's news WebSocket pushes every headline within seconds. After a start or reconnect, Alpaca's news API fills the gap (its archive starts in late April 2026). |
+| Live news (US) | Alpaca (written by fiscal.ai) | Each story is credited to the site it links to. Alpaca's news WebSocket pushes every headline within seconds. After a start or reconnect, Alpaca's news API fills the gap (its archive starts in late April 2026). |
 | More news | Yahoo Finance, Nasdaq.com | yfinance's `get_news` (up to 100 stories a symbol) and Nasdaq's `articlebysymbol` API, for the watchlist, the day's movers and every stock page |
 | Canadian news | Cision (newswire.ca) RSS | Every 30 seconds on weekdays 7 am – 7 pm ET (every 2 minutes otherwise), only while the page has been used in the last 10 minutes |
 | Stock prices | Alpaca market data | Daily and intraday bars from the consolidated tape (SIP; about 15 minutes behind on the free plan). Real-time IEX trades over a WebSocket for up to 30 symbols on screen, snapshots for the rest. The latest 15 minutes of intraday charts come from real-time IEX bars. Each live price is also checked against the last trade on every US exchange (`delayed_sip`) and, in the evening and night, the overnight session (`overnight`), both ~15 minutes late; the newest trade wins. |
@@ -249,14 +249,18 @@ There is **no buy/sell signal** for coins: hourly trading rules and buying dips 
 | "Top stocks" news filter | Wikipedia | S&P 100, Nasdaq-100 and TSX 60 member lists, refreshed weekly |
 
 **How headlines are processed:**
-- **Merging:** Benzinga, Yahoo and Nasdaq stories are merged, and repeats are removed by matching the headline text. Broken characters are fixed, and Nasdaq's relative times ("5 hours ago") become approximate times.
+- **Merging:** Alpaca's, Yahoo's and Nasdaq's stories are merged, and repeats are removed by matching the headline text. Broken characters are fixed, and Nasdaq's relative times ("5 hours ago") become approximate times.
 - **Tagging:** each headline gets a category: deal, legal, leadership, analyst, results, rules, other.
 - **Which stocks a story is about:** sources tag stories loosely: Yahoo attaches every ticker an article mentions, so a "2 healthcare stocks" piece can arrive tagged Nvidia, and a Canadian release's TSX ticker can be a different US company. A tagged stock keeps a story only if the headline names it: its ticker, its company name or one of its best-known brands ("Google" for Alphabet). Funds, coins and market indexes keep their tags (`dashboard/relevance.py`).
 - **Per stock:** a stock page shows only stories whose headline names that stock; Nasdaq's general-news fallback is turned off, so a thinly covered stock shows its own few stories rather than market news.
 - **Tickers:** only US-listed stocks and funds become links. Market indexes that Yahoo tags (^GSPC, ^IXIC and others) show by name and open the fund that tracks them (SPY, QQQ, DIA, IWM); private companies (.PVT) and foreign listings are dropped, and so are crypto tags on stock headlines. In the crypto view and the live news, Bitcoin, Ether and Solana tags open their coin pages.
 - **Topic and tone:** each headline is read for what happened (`dashboard/headlines.py`): an analyst's action, a price move, a court or regulator's decision, results, a deal, a contract, a change of leadership. It is marked good or bad for the company only when it reports a clear event. Questions, opinion pieces, routine announcements and law-firm adverts carry no tone, background ("despite a record quarter") is set aside, and a headline that names several companies is read for each one. On 120 headlines labelled by hand before looking at the answers, 96% of its good or bad marks were right (the word lists it replaced: 64%).
+- **Prices** are the ones really traded, adjusted for splits but not for dividends, in the charts, changes, averages and 52-week ranges. Highs and lows of the last days are checked against 5-minute bars, which leaves out false prints.
+- **The change over a day** counts from the last official close. From 8 pm New York time a trade belongs to the next trading day, so overnight and before the open it counts from the close just past.
+- **Market cap** counts every share class. Money of companies that don't report in dollars is shown in their own currency.
+- **Earnings dates** marked "est." are Yahoo's estimates; the others have been announced by the company.
 - **Analysts' calls:** Yahoo's list of each firm's calls stopped on 2026-11-12 for every stock, while its averages, counts and estimates still move. Newer calls are read from headlines (`dashboard/calls.py`): the firm, the rating and the target before and after, with a link to the story. A story about several firms gives one call for each. Checked against Yahoo's list for October and November 2026, 131 of 133 targets and all 24 upgrades, downgrades and starts matched. Headlines have only about a quarter of all calls and half of the upgrades and downgrades, so the list is not complete.
-- **Lean score:** the tone over the window (up to ±2) plus analyst upgrades, downgrades and price-target changes (up to ±2), from −4 to +4. Benzinga tags analyst headlines with the broker's ticker too, so those tickers are removed.
+- **Lean score:** the tone over the window (up to ±2) plus analyst upgrades, downgrades and price-target changes (up to ±2), from −4 to +4. The feed tags analyst headlines with the broker's ticker too, so those tickers are removed.
 
 ## How it works inside
 

@@ -84,6 +84,7 @@ async function load(force) {
 }
 
 const refOf = m => (m && m.price != null && m.chg != null ? m.price / (1 + m.chg) : '');
+const lwOf = (m, keep) => refAttrs(m.sym, refOf(m), keep ? '' : m.refn, m.crypto ? '' : S.d && S.d.last);          // keep: a list of one session's movers
 function statusLine() {
   if (isCrypto()) return cryptoStatus();
   const d = S.d; if (!d) return;
@@ -100,7 +101,7 @@ function drawAll() {
   const d = S.d, w = TF_WORDS[d.days];
   statusLine();
   $('idx').innerHTML = d.indexes.map(m => `<a class="tile" href="${stockHref(m.sym)}"><div class="t"><span>${esc(m.sym)}</span><span>${w}</span></div>
-    <div class="v num" data-lp="${esc(m.sym)}">${money(m.price)}</div><div class="tc" data-lw="${esc(m.sym)}" data-ref="${refOf(m)}" data-nd="2">${chg(m.chg, 2)}</div><svg class="spark" data-spark="${esc(m.sym)}"></svg></a>`).join('');
+    <div class="v num" data-lp="${esc(m.sym)}">${money(m.price)}</div><div class="tc" ${lwOf(m)} data-nd="2">${chg(m.chg, 2)}</div><svg class="spark" data-spark="${esc(m.sym)}"></svg></a>`).join('');
   drawTape(d);
   rememberAbout([...d.watch, ...d.gainers, ...d.losers, ...d.up, ...d.down, ...d.earnings]);
   $('watchSub').textContent = `Change and expected move over ${w}`;
@@ -122,7 +123,7 @@ function drawWatch() {
     <td data-about="${esc(m.sym)}"><div class="sym">${symLink(m.sym)}</div><div class="nm">${esc(m.name)}</div></td>
     <td class="r num" data-v="${m.price ?? ''}" data-lp="${esc(m.sym)}">${money(m.price)}</td>
     <td class="r" data-v="" data-l24="${esc(m.sym)}" data-nd="2"><span class="faint">—</span></td>
-    <td class="r" data-v="${m.chg ?? ''}" data-lw="${esc(m.sym)}" data-ref="${refOf(m)}">${chg(m.chg)}</td>
+    <td class="r" data-v="${m.chg ?? ''}" ${lwOf(m)}>${chg(m.chg)}</td>
     ${m.crypto ? '<td class="r"><span class="faint" title="Coins have no listed options here">—</span></td>'
       : `<td class="r" data-em="${esc(m.sym)}"><div class="skel" style="width:70px;margin:0 0 0 auto"></div></td>`}
     <td class="r" data-v="${m.score ?? ''}">${m.crypto ? '<span class="faint" title="Coins are not scored">coin</span>' : m.fund ? '<span class="faint" title="Funds are not scored">fund</span>' : scoreBadge(m.score, m.why)}</td>
@@ -139,7 +140,7 @@ function drawLean(id, rows, isUp) {
     <div>${scoreBadge(m.score, m.why)}</div>
     <div><div data-about="${esc(m.sym)}"><span class="sym">${symLink(m.sym)}</span> <span class="nm">${esc(m.name)}</span></div>
       <div class="why">${m.why.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div></div>
-    <div class="right"><div><span data-lp="${esc(m.sym)}">${money(m.price)}</span> <span data-lw="${esc(m.sym)}" data-ref="${refOf(m)}">${chg(m.chg)}</span></div>
+    <div class="right"><div><span data-lp="${esc(m.sym)}">${money(m.price)}</span> <span ${lwOf(m)}>${chg(m.chg)}</span></div>
       <div class="rng" data-lean="${esc(m.sym)}" data-dir="${isUp ? 1 : -1}">expected move…</div></div></div>`).join('');
 }
 
@@ -147,7 +148,7 @@ function drawMovers(id, rows) {
   $(id).innerHTML = rows.map(m => `<tr>
     <td data-about="${esc(m.sym)}"><div class="sym">${symLink(m.sym)}</div><div class="nm">${esc(m.name)}</div></td>
     <td class="r num" data-v="${m.price}" data-lp="${esc(m.sym)}">${money(m.price)}</td>
-    <td class="r" data-v="${m.chg}" data-lw="${esc(m.sym)}" data-ref="${refOf(m)}">${chg(m.chg)}</td>
+    <td class="r" data-v="${m.chg}" ${lwOf(m, true)}>${chg(m.chg)}</td>
     <td class="r" data-em="${esc(m.sym)}"><div class="skel" style="width:70px;margin:0 0 0 auto"></div></td>
     <td class="r num" data-v="${m.dv20}">${compact(m.dv20)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No data.</td></tr>';
 }
@@ -172,8 +173,8 @@ function drawFeed() {
 function drawEarn() {
   const rows = S.d.earnings;
   $('earnB').innerHTML = rows.map(r => `<tr>
-    <td class="num" data-v="${Date.parse(r.date)}">${dayLabel(r.date)}</td>
-    <td data-about="${esc(r.sym)}"><div class="sym">${symLink(r.sym)}</div><div class="nm"><span data-lp="${esc(r.sym)}">${money(r.price)}</span> ${r.chg != null ? `<span data-lw="${esc(r.sym)}" data-ref="${refOf(r)}">${chg(r.chg)}</span>` : ''}</div></td>
+    <td class="num" data-v="${Date.parse(r.date)}">${dayLabel(r.date)}${r.est ? ' <span class="faint">est.</span>' : ''}</td>
+    <td data-about="${esc(r.sym)}"><div class="sym">${symLink(r.sym)}</div><div class="nm"><span data-lp="${esc(r.sym)}">${money(r.price)}</span> ${r.chg != null ? `<span ${lwOf(r)}>${chg(r.chg)}</span>` : ''}</div></td>
     <td class="r" data-earn="${esc(r.sym)}"><div class="skel" style="width:70px;margin:0 0 0 auto"></div></td></tr>`).join('')
     || '<tr><td colspan="3" class="empty">Earnings dates are still loading (first run of the day takes about a minute). Refresh shortly.</td></tr>';
 }
@@ -333,7 +334,7 @@ function spark(svg, v) {
 }
 
 // ---------------------------------------------------------------- live news (2026-11-27)
-// US: Benzinga headlines pushed by Alpaca's news stream; Canada: Cision's newswire. The server keeps them; this asks
+// US: headlines pushed by Alpaca's news stream; Canada: Cision's newswire. The server keeps them; this asks
 // every 3 seconds for anything new in the chosen filter (every 30 s in a background tab, and not at all after a
 // background tab has been hidden for 2 hours, so a forgotten tab doesn't keep the server running).
 const LIVE_F = [['top', 'Top stocks'], ['us', 'US'], ['ca', 'Canada'], ['crypto', 'Crypto'], ['watch', 'Watchlist'], ['all', 'All news']];
@@ -408,7 +409,7 @@ function liveStatus(st) {
     + ` · ${(st.today || 0).toLocaleString()} headlines today`;
   const age = ca.checked ? Math.max(0, Math.round((Date.now() - Date.parse(ca.checked)) / 1000)) : null;
   const u = st.universe || {};
-  $('liveFoot').innerHTML = `<b>US</b> Benzinga, pushed by Alpaca's stream (${ok ? 'connected' : esc(us.state || '…')})
+  $('liveFoot').innerHTML = `<b>US</b> Alpaca's news stream (fiscal.ai), each story credited to its publisher (${ok ? 'connected' : esc(us.state || '…')})
     · <b>Canada</b> Cision newswire, ${age == null ? 'checking…' : 'checked ' + (age < 90 ? age + ' s' : Math.round(age / 60) + ' min') + ' ago'}${ca.state === 'error' ? ' <span class="err">(not reachable)</span>' : ''}
     · <b>Crypto</b> Yahoo Finance, read every few minutes
     · <b>Top stocks</b> S&amp;P 100 + Nasdaq-100 (${u.us || '—'}), TSX 60 (${u.tsx || '—'}), your watchlist and today's biggest movers.

@@ -1,13 +1,15 @@
 """More headlines per stock (added 2026-12-01). Yahoo shows far more news than Alpaca's feed alone: in the 24 hours
-before 12:30 pm ET on 2026-12-01, Alpaca's Benzinga feed had 1 TSLA headline, Yahoo's news API 65 (Motley Fool, Barron's,
+before 12:30 pm ET on 2026-12-01, Alpaca's news feed had 1 TSLA headline, Yahoo's news API 65 (Motley Fool, Barron's,
 Yahoo Finance, MT Newswires, GuruFocus, 24/7 Wall St., Stocktwits ...) and Nasdaq's news feed another 50 (Zacks,
-Fintel, RTTNews ...). This module reads Yahoo and Nasdaq and merges them with Benzinga, dropping repeated stories.
+Fintel, RTTNews ...). This module reads Yahoo and Nasdaq and merges them with Alpaca's feed, dropping repeated stories.
 """
 
 from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
+
+from urllib.parse import urlparse
 
 import requests
 
@@ -79,12 +81,29 @@ def nasdaq_news(sym: str, limit: int = 50) -> list[dict]:
     return out
 
 
+# Alpaca's news feed (written by fiscal.ai) links each story to where it was published; that is who gets the credit (2026-12-22:
+# they were all labelled "Benzinga", the feed's supplier until 2026).
+PUBLISHERS = {"marketscreener.com": "MarketScreener", "globenewswire.com": "GlobeNewswire", "prnewswire.com": "PR Newswire", "moomoo.com": "Moomoo", "futunn.com": "Moomoo",
+              "newsfilecorp.com": "Newsfile", "investegate.co.uk": "Investegate", "businesswire.com": "Business Wire", "businesswirechina.com": "Business Wire", "newswire.ca": "Cision Canada",
+              "finanzen.ch": "finanzen.ch", "finanzen.net": "finanzen.net", "finanzen.at": "finanzen.at", "morningstar.com": "Morningstar", "barchart.com": "Barchart", "finviz.com": "Finviz",
+              "accessnewswire.com": "ACCESS Newswire", "einpresswire.com": "EIN Presswire", "stockanalysis.com": "Stock Analysis", "streetinsider.com": "StreetInsider", "fidelity.com": "Fidelity",
+              "nasdaq.com": "Nasdaq", "yahoo.com": "Yahoo Finance", "benzinga.com": "Benzinga", "stocktwits.com": "Stocktwits", "reuters.com": "Reuters", "cnbc.com": "CNBC",
+              "bloomberg.com": "Bloomberg", "wsj.com": "WSJ", "barrons.com": "Barron's", "investing.com": "Investing.com", "seekingalpha.com": "Seeking Alpha", "fool.com": "Motley Fool"}
+
+
+def publisher(url: str | None) -> str:
+    host = (urlparse(url or "").hostname or "").lower().removeprefix("www.")
+    if not host:
+        return "fiscal.ai"
+    return next((name for d, name in PUBLISHERS.items() if host == d or host.endswith("." + d)), host)
+
+
 def story_key(headline: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (headline or "").lower()).strip()[:80]
 
 
 def merge(*lists: list[dict]) -> list[dict]:
-    """One list, newest first; a story seen in an earlier list (Benzinga first) isn't repeated."""
+    """One list, newest first; a story seen in an earlier list (Alpaca's feed first) isn't repeated."""
     seen, out = set(), []
     for lst in lists:
         for n in lst or []:
