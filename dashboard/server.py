@@ -864,6 +864,9 @@ async def touch(request: Request, call_next):
     if not request.url.path.startswith("/api/"):
         # Pages, CSS and JS: always revalidate (cheap 304) so an update shows up without a hard refresh.
         resp.headers["Cache-Control"] = "no-cache"
+    else:
+        # Data: never kept by the browser. With the Back button it would show its saved copy, for example a watchlist from before a change.
+        resp.headers.setdefault("Cache-Control", "no-store")
     return resp
 
 
