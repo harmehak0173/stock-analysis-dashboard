@@ -33,7 +33,7 @@ It uses free data: an [Alpaca](https://alpaca.markets) account for prices and ne
 
 ## Highlights
 
-- **Live prices:** real-time trades for up to 30 symbols on screen, updated every 2 seconds while the market trades. After the close and overnight (8 pm – 4 am ET), a newer trade on another exchange or in the overnight session replaces IEX's last one, about 15 minutes late, and the page says which you're seeing.
+- **Live prices:** updated every 2 seconds while stocks trade, day and night. Each price is the newest trade among Yahoo Finance's stream (every symbol on screen, a few seconds late), IEX in real time (up to 30 symbols) and, about 15 minutes late, every US exchange and the overnight session. The page says which you're seeing.
 - **News in seconds** from Alpaca's live stream, Yahoo Finance, Nasdaq.com and Canadian press releases. Repeats are removed, and every story is tagged and given a positive or negative tone.
 - **A stock page modelled on a broker's:**
   - a chart with intervals, pre/after-hours bars, moving averages, volume and lines you draw;
@@ -240,7 +240,7 @@ There is **no buy/sell signal** for coins: hourly trading rules and buying dips 
 | Live news (US) | Alpaca (written by fiscal.ai) | Each story is credited to the site it links to. Alpaca's news WebSocket pushes every headline within seconds. After a start or reconnect, Alpaca's news API fills the gap (its archive starts in late April 2026). |
 | More news | Yahoo Finance, Nasdaq.com | yfinance's `get_news` (up to 100 stories a symbol) and Nasdaq's `articlebysymbol` API, for the watchlist, the day's movers and every stock page |
 | Canadian news | Cision (newswire.ca) RSS | Every 30 seconds on weekdays 7 am – 7 pm ET (every 2 minutes otherwise), only while the page has been used in the last 10 minutes |
-| Stock prices | Alpaca market data | Daily and intraday bars from the consolidated tape (SIP; about 15 minutes behind on the free plan). Real-time IEX trades over a WebSocket for up to 30 symbols on screen, snapshots for the rest. The latest 15 minutes of intraday charts come from real-time IEX bars. Each live price is also checked against the last trade on every US exchange (`delayed_sip`) and, in the evening and night, the overnight session (`overnight`), both ~15 minutes late; the newest trade wins. |
+| Stock prices | Alpaca market data, Yahoo Finance's stream | Daily and intraday bars from the consolidated tape (SIP; about 15 minutes behind on the free plan). Real-time IEX trades over a WebSocket for up to 30 symbols on screen, snapshots for the rest. The latest 15 minutes of intraday charts come from real-time IEX bars. Each live price is also checked against the last trade on every US exchange (`delayed_sip`) and, in the evening and night, the overnight session (`overnight`), both ~15 minutes late, and against Yahoo Finance's WebSocket stream, a few seconds late; the newest trade wins. |
 | Expected move | Alpaca | At-the-money option prices (the free indicative feed): what the options market prices in for each stock |
 | Company facts, analysts, earnings dates, financials, insiders' holdings | Yahoo Finance (yfinance) | Cached for hours; company summaries are saved on disk for 30 days |
 | Insider trades | OpenInsider (SEC Form 4) | The screener, for the chosen window. Values that look like data errors (bigger than 30 days of all trading) are flagged ⚠. |
@@ -278,7 +278,7 @@ There is **no buy/sell signal** for coins: hourly trading rules and buying dips 
   - it rebuilds the main page's lists for every window when they're older than 8 minutes;
   - it prepares three watchlist stock pages a minute and refreshes the insider lists;
   - it pauses when nobody has used the page for 20 minutes, and the server stops after 6 hours without use.
-- **Live prices in the browser:** prices update every 2 seconds from 4 am to 8 pm ET, every 20 seconds overnight (those prices run ~15 minutes late) and when the market is closed and every 30 seconds in a background tab. Polling stops after 2 hours hidden. Coin prices update every 2 seconds around the clock while the crypto view or a coin page is open.
+- **Live prices in the browser:** prices update every 2 seconds while stocks trade, including overnight, every 20 seconds when the market is closed and every 30 seconds in a background tab. Polling stops after 2 hours hidden. Coin prices update every 2 seconds around the clock while the crypto view or a coin page is open.
 - **Front end:** plain JavaScript and CSS, no build step. Charts use TradingView Lightweight Charts 4.2.0 (included); other charts are hand-drawn SVG. The fonts are IBM Plex Sans and Plex Mono. The colours are neutral greys with TradingView's up/down colours, checked for colour-blind readers and contrast.
 
 ### API
@@ -374,7 +374,7 @@ The first start takes a minute or two while it downloads prices for the market o
 | Errors mentioning 401 or 403 from Alpaca | Check the two keys in `.env`; they must be API keys from your Alpaca dashboard. Restart the server after changing them. |
 | The first page load is slow | It downloads a year of daily prices for a few hundred stocks once, then saves them. Later starts are fast. |
 | A card says a source isn't answering | Yahoo Finance, Nasdaq and OpenInsider sometimes slow down or block heavy use. The card retries; the rest of the page works. |
-| Prices look 15 minutes old | Full-market data on the free plan is delayed. During market hours the live price, ticker and last candle use real-time IEX trades; after the close and overnight, a newer trade from all exchanges or the overnight session is ~15 minutes late. The status line says which. |
+| Prices look 15 minutes old | Full-market data on the free plan is delayed. The live price uses Yahoo Finance's stream and real-time IEX trades; if the stream is down, a small stock's price can be up to ~15 minutes old, and so can any price after hours and overnight. The news ticker and the last candle use IEX. The status line says which. |
 | Pre-market or after-hours bid/ask far apart | IEX is one exchange and quotes thinly outside 9:30 am – 4 pm ET. Check your broker's quote before trading. |
 | Port 8765 is busy | Run `scripts\news_dashboard.py --stop` (Windows), or start uvicorn with another `--port`. |
 | A change to the code doesn't show | Static files aren't cached, so reload the page. Python changes need a server restart (`--stop`, then `--open`). |
@@ -385,7 +385,7 @@ The first start takes a minute or two while it downloads prices for the market o
 dashboard/
   server.py          FastAPI app: every /api endpoint, the request queue, caches, background work
   live.py            live news: Alpaca's news stream, Cision RSS, the "top stocks" list
-  prices.py          live prices: IEX WebSocket (30 symbols) and snapshots
+  prices.py          live prices: Yahoo's stream, IEX WebSocket (30 symbols) and snapshots
   morenews.py        Yahoo Finance and Nasdaq news, merged without repeats
   crypto.py          crypto: Alpaca's prices, bars and order book; Yahoo's daily history
   company.py         company summaries, Wall Street analysts, estimate periods, company forecasts
@@ -420,7 +420,7 @@ Without this file, the card still works but leaves out that comparison.
 
 - **23-hour trading:** from 6 Dec 2026 the exchanges trade Sunday 9 pm to Friday 8 pm ET, pausing 8–9 pm each weeknight. The dashboard names the evening pause and the overnight session, counts the overnight session toward the next trading day (so the day's change is measured from that day's 4 pm close) and keeps the buy/sell signal on finished regular sessions.
 
-- **Real-time prices** come from IEX, a single exchange. The full market tape and the overnight session are about 15 minutes behind on Alpaca's free plan, so outside regular hours the price shown can be that late. Before 9:30 am and after 4 pm ET, IEX's bid and ask can be stale or far apart.
+- **Real-time prices** come from Yahoo Finance's stream, which is unofficial and can stop working, and from IEX, a single exchange. Without Yahoo's stream, small stocks and prices outside regular hours can be about 15 minutes late: the full market tape and the overnight session run that far behind on Alpaca's free plan. Before 9:30 am and after 4 pm ET, IEX's bid and ask can be stale or far apart.
 - **Expected moves** use Alpaca's free indicative option prices: close to, but not exactly, the exchanges' quotes.
 - **Unofficial sources:** Yahoo Finance, Nasdaq and OpenInsider are public web endpoints, not official APIs. They can change or slow down without notice; the cards say so when a source doesn't answer.
 - **Crypto** prices come from Alpaca's own crypto venue, a small share of all crypto trading: its prices follow the market, but its order book and volume are its own. The daily history comes from Yahoo Finance; when Yahoo doesn't answer, the longer charts fall back on Alpaca's daily bars from 2021, whose highs and lows can be far off, and the coin page says so.

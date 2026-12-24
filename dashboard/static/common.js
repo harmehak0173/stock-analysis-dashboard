@@ -324,12 +324,12 @@ function aboutOf(sym, label) {
 })();
 
 // ---------------------------------------------------------------- live prices (2026-12-01)
-// Real-time prices from /api/quotes: IEX trades (Alpaca's free real-time feed), streamed for up to 30 symbols on
-// screen and fetched as snapshots for the rest. Elements with data-lp="SYM" show the price, data-lc="SYM" the change
+// Live prices from /api/quotes: Yahoo's stream for every symbol on screen, and IEX trades (Alpaca's free real-time feed),
+// streamed for up to 30 symbols and fetched as snapshots for the rest; the newest trade wins. Elements with data-lp="SYM" show the price, data-lc="SYM" the change
 // since the previous official close, data-lw="SYM" data-ref="x" the change since the window's starting close.
-// Polls every 2 s while stocks trade (incl. pre-market and after hours) and the tab is visible; every 20 s when the
+// Polls every 2 s while stocks trade (incl. pre-market, after hours and overnight) and the tab is visible; every 20 s when the
 // market is closed, every 30 s in a background tab, and not at all after 2 hours hidden.
-const LQ = {main: new Set(), more: new Set(), focus: '', data: {}, session: null, stream: null, busy: false, last: 0,
+const LQ = {main: new Set(), more: new Set(), focus: '', data: {}, session: null, stream: null, yahoo: null, busy: false, last: 0,
   listeners: [], hiddenAt: null, fast: false};          // fast: every 2 s whatever the stock market does (coin pages, crypto view)
 function lqSet(main, more, focus) {
   LQ.main = new Set((main || []).filter(Boolean)); LQ.more = new Set((more || []).filter(Boolean));
@@ -380,7 +380,7 @@ async function lqPoll() {
   try {
     const r = await api(`/api/quotes?symbols=${encodeURIComponent(main.join(','))}&more=${encodeURIComponent(more.join(','))}&focus=${encodeURIComponent(LQ.focus)}`);
     Object.assign(LQ.data, r.q);
-    Object.assign(LQ, {session: r.session, stream: r.stream, last: Date.now()});
+    Object.assign(LQ, {session: r.session, stream: r.stream, yahoo: r.yahoo, last: Date.now()});
     if (r.v && !LQ.v) LQ.v = r.v;                          // the dashboard's code changed since this page loaded:
     else if (r.v && r.v !== LQ.v && !LQ.reloading) {       // reload to pick it up (2026-12-06)
       LQ.reloading = true;
@@ -394,13 +394,14 @@ async function lqPoll() {
 const lqLive = () => LQ.last && Date.now() - LQ.last < 30000;
 const SESSION_WORD = {open: 'Market open', pre: 'Pre-market', post: 'After hours', pause: 'Evening pause', overnight: 'Overnight session',
   closed: 'Market closed'};      // pause 8-9 pm and overnight 9 pm-4 am ET: 23/5 trading from 2026-12-06
-// Where a price came from (2026-12-01): IEX in real time, or a newer trade ~15 minutes late from every US exchange
-// ("sip") or the overnight session, 8 pm - 4 am ET ("overnight"). The server picks the newest of the three.
-const SRC_WORD = {stream: 'live price (IEX, real time)', snapshot: 'live price (IEX, real time)',
+// Where a price came from (2026-12-01): IEX in real time, Yahoo's stream a few seconds late (2026-12-23), or a newer trade
+// ~15 minutes late from every US exchange ("sip") or the overnight session, 8 pm - 4 am ET ("overnight"). The server picks the newest.
+const SRC_WORD = {yahoo: 'live price (Yahoo Finance, a few seconds late)', stream: 'live price (IEX, real time)', snapshot: 'live price (IEX, real time)',
   sip: 'price from all exchanges, ~15 min delayed', overnight: 'overnight price, ~15 min delayed',
   crypto: 'live price (Alpaca crypto, real time)'};
 function pxWords(session) {                                // the main page's one-line summary of its prices
   const s = new Set(Object.values(LQ.data).map(q => q.src));
+  if (s.has('yahoo') && !['closed', 'pause'].includes(session)) return session === 'overnight' ? 'live overnight prices' : 'live prices';
   if (s.has('overnight')) return 'overnight prices, ~15 min delayed';
   if (session === 'open') return 'live prices (IEX)';
   return s.has('sip') ? 'latest trades, up to ~15 min delayed' : 'last trades';
@@ -415,7 +416,7 @@ document.addEventListener('visibilitychange', () => {
   setInterval(() => {
     n++;
     if (document.hidden && Date.now() - (LQ.hiddenAt || Date.now()) > 2 * 3600e3) return;
-    const trading = LQ.fast || LQ.session === null || ['open', 'pre', 'post'].includes(LQ.session);   // overnight prices run ~15 min late
+    const trading = LQ.fast || LQ.session === null || ['open', 'pre', 'post'].includes(LQ.session) || (LQ.session === 'overnight' && LQ.yahoo === 'live');   // without Yahoo's stream, overnight prices run ~15 min late
     const every = document.hidden ? 15 : trading ? 1 : 10;      // in 2-second ticks
     if (n % every === 0) lqPoll();
   }, 2000);
@@ -467,7 +468,7 @@ const tipTh = (label, cls) => `<th${cls ? ` class="${cls}"` : ''}>${tipSpan(labe
 // Every table heading on both pages gets its explanation from here (2026-12-01): "table id:Heading" when the same word
 // means different things in different tables, otherwise just "Heading". Tables drawn later get theirs as they appear.
 Object.assign(TIPS, {
-  "Price": "The latest price: live from IEX while stocks trade, otherwise the last close.",
+  "Price": "The latest price, live while stocks trade, day and night. Otherwise the last trade.",
   "Change": "How much the price moved over the window chosen at the top (1D, 7D, 30D, 90D or 1Y), dividends not counted. 1D is since the last official close.",
   "gainT:Change": "How much the price moved over the window chosen at the top. Overnight and before the open this stays the last session's move.",
   "loseT:Change": "How much the price moved over the window chosen at the top. Overnight and before the open this stays the last session's move.",

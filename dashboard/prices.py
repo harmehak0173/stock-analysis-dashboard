@@ -13,15 +13,21 @@ trading until 8 pm and the overnight session runs from 8 pm to 4 am (on 2026-12-
 was $738.82 at 4:16 pm, all exchanges' $739.05 at 8:00 pm, and the overnight session's $736.05 at 11:01 pm). So each
 price is also checked against two free feeds that run ~15 minutes late: every US exchange (feed=delayed_sip) and,
 in the evening and night, the overnight session (feed=overnight). The newest trade wins and says where it came from.
+
+Since 2026-12-23 Yahoo Finance's stream is a fourth source (src "yahoo"): it covers every symbol on screen, day and night, a
+few seconds after the trade. IEX has few trades in small funds, so their price could be up to 15 minutes old. The stream is
+unofficial: when it is down or silent, the other three carry on and the newest of their trades is shown.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from typing import Callable
 from zoneinfo import ZoneInfo
@@ -31,6 +37,8 @@ SNAPSHOTS = "https://data.alpaca.markets/v2/stocks/snapshots"
 LATEST = "https://data.alpaca.markets/v2/stocks/trades/latest"
 NY = ZoneInfo("America/New_York")
 DELAYED_TTL = 30                                         # seconds between checks of the delayed feeds, per symbol
+YAHOO = "wss://streamer.finance.yahoo.com/?version=2"
+YAHOO_MAX = 150                                          # symbols on Yahoo's stream at a time
 
 
 def _ts(t: str | None) -> float:
@@ -55,6 +63,9 @@ class LivePrices:
         self.subs: set[str] = set()
         self.lock = threading.Lock()
         self.status = {"state": "starting"}
+        self.yh: dict[str, tuple[float, str]] = {}            # Yahoo's stream: symbol -> (price, trade time)
+        self.yh_past: dict[str, deque] = {}                   # Yahoo's stream: symbol -> (trade time, price) of the last minutes
+        self.yh_status = {"state": "starting"}
 
     # -- what the pages ask for
     def need(self, syms, prio: int = 1) -> None:
@@ -64,11 +75,11 @@ class LivePrices:
                 w = self.want.get(s)
                 self.want[s] = [min(prio, w[0]) if w and now - w[1] < 60 else prio, now]
 
-    def _target(self) -> set[str]:
+    def _target(self, most: int | None = None) -> set[str]:
         now = time.time()
         with self.lock:
             ranked = sorted((p, -t, s) for s, (p, t) in self.want.items() if now - t < 90)
-        return {s for _, _, s in ranked[: self.MAX]}
+        return {s for _, _, s in ranked[: most or self.MAX]}
 
     def prices(self, syms: list[str]) -> dict:
         """Latest trade per symbol: the stream if subscribed, else a snapshot (fetched now if older than 5 s)."""
@@ -101,7 +112,17 @@ class LivePrices:
         for s, (p, t, src) in self._delayed(syms).items():    # a newer trade elsewhere wins (2026-12-01)
             if s not in out or _ts(t) > _ts(out[s]["t"]):
                 out[s] = {"p": p, "t": t, "src": src}
+        with self.lock:
+            for s in syms:
+                y = self.yh.get(s)
+                if y and (s not in out or _ts(y[1]) > _ts(out[s]["t"])):
+                    out[s] = {"p": y[0], "t": y[1], "src": "yahoo"}
         return out
+
+    def recent(self, sym: str, since: float, until: float) -> list[float]:
+        """The prices heard on Yahoo's stream for trades between two moments (seconds since 1970)."""
+        with self.lock:
+            return [p for t, p in self.yh_past.get(sym, ()) if since <= t <= until]
 
     def _delayed(self, syms: list[str]) -> dict:
         """Latest trades IEX doesn't see, ~15 minutes late: every US exchange (src "sip") and, from 7:45 pm to 4:30 am ET,
@@ -188,5 +209,63 @@ class LivePrices:
                 with self.lock:
                     self.subs = set()
 
+    # -- Yahoo's stream (share classes are written BRK-B there, BRK.B here)
+    async def _yahoo_sync(self, ws) -> None:
+        subs, told = set(), 0.0
+        while True:
+            target = self._target(YAHOO_MAX) if self.active() else set()
+            if subs - target:
+                await ws.send(json.dumps({"unsubscribe": sorted(s.replace(".", "-") for s in subs - target)}))
+            if target - subs or (target and time.time() - told > 15):      # repeated every 15 seconds, or Yahoo stops sending
+                await ws.send(json.dumps({"subscribe": sorted(s.replace(".", "-") for s in target)}))
+                told = time.time()
+            subs = target
+            await asyncio.sleep(1.0)
+
+    def _yahoo_message(self, raw: str) -> None:
+        from google.protobuf.json_format import MessageToDict
+        from yfinance.pricing_pb2 import PricingData
+
+        body = json.loads(raw).get("message")
+        if not body:
+            return
+        d = PricingData()
+        d.ParseFromString(base64.b64decode(body))
+        m = MessageToDict(d, preserving_proto_field_name=True)
+        s, p, ms = str(m.get("id") or "").replace("-", "."), float(m.get("price") or 0), int(m.get("time") or 0)
+        if not s or p <= 0 or not 0 < ms / 1000 <= time.time() + 60:
+            return
+        t = datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        with self.lock:
+            if s not in self.yh or t >= self.yh[s][1]:
+                self.yh[s] = (p, t)
+            self.yh_past.setdefault(s, deque(maxlen=3000)).append((ms / 1000, p))
+
+    async def _yahoo_stream(self) -> None:
+        import websockets
+
+        wait = 2
+        while True:
+            syncer = None
+            try:
+                async with websockets.connect(YAHOO, ping_interval=20, ping_timeout=20, open_timeout=20, max_size=None) as ws:
+                    self.yh_status = {"state": "live"}
+                    syncer = asyncio.create_task(self._yahoo_sync(ws))
+                    async for raw in ws:
+                        wait = 2
+                        try:
+                            self._yahoo_message(raw)
+                        except Exception:                      # one unreadable message doesn't end the stream
+                            continue
+                self.yh_status = {"state": "retrying", "note": "closed"}
+            except Exception as exc:
+                self.yh_status = {"state": "retrying", "note": str(exc)[:160]}
+            finally:
+                if syncer:
+                    syncer.cancel()
+            await asyncio.sleep(wait)
+            wait = min(300, wait * 2)
+
     def start(self) -> None:
-        threading.Thread(target=lambda: asyncio.run(self._stream()), daemon=True).start()
+        for stream in (self._stream, self._yahoo_stream):
+            threading.Thread(target=lambda f=stream: asyncio.run(f()), daemon=True).start()

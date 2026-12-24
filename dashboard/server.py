@@ -2353,15 +2353,16 @@ def bounce_replay(df: pd.DataFrame, cost: float) -> dict:
 
 
 def live_range(sym: str) -> dict | None:
-    """Today's price and range so far: IEX trades in real time, widened by the full-market (SIP) range up to ~16 minutes ago."""
+    """Today's price and range so far: the newest trade of any source, IEX's range in real time, widened by the full-market
+    (SIP) range up to ~16 minutes ago and by what Yahoo's stream has carried since (2026-12-23)."""
     try:
         js = api.get(f"{DATA}/v2/stocks/snapshots", {"symbols": sym, "feed": "iex"}) or {}
         x = js.get(sym) or {}
         lt, db = x.get("latestTrade") or {}, x.get("dailyBar") or {}
-        if not lt.get("p") or not db:
-            return None
-        hi, lo = float(db["h"]), float(db["l"])
         today = datetime.now(NY).date()
+        now_ = lambda y: bool(y.get("t")) and pd.Timestamp(y["t"]).tz_convert(NY).date() == today      # a quiet fund's last IEX trade can be yesterday's
+        hi, lo = (float(db["h"]), float(db["l"])) if now_(db) else (-np.inf, np.inf)
+        p, when_ = (float(lt["p"]), lt["t"]) if lt.get("p") and now_(lt) else (None, None)
         start = datetime.combine(today, datetime.strptime("09:30", "%H:%M").time(), NY)
         end = datetime.now(timezone.utc) - timedelta(minutes=16)
         if end > start.astimezone(timezone.utc):
@@ -2370,9 +2371,16 @@ def live_range(sym: str) -> dict | None:
             bars = (m.get("bars") or {}).get(sym, [])
             if bars:
                 hi, lo = max(hi, max(b["h"] for b in bars)), min(lo, min(b["l"] for b in bars))
-        p = float(lt["p"])
-        hi, lo = max(hi, p), min(lo, p)
-        return {"price": p, "high": hi, "low": lo, "pos": (p - lo) / (hi - lo) if hi > lo else 0.5, "time": lt.get("t")}
+        close = datetime.combine(today, datetime.strptime("16:00", "%H:%M").time(), NY)
+        q = prices.prices([sym]).get(sym) or {}
+        t = pd.Timestamp(q["t"]) if q.get("t") else None
+        if t is not None and start <= t <= close and (not when_ or t > pd.Timestamp(when_)):       # only trades of the regular session
+            p, when_ = float(q["p"]), q["t"]
+        if p is None:
+            return None
+        heard = prices.recent(sym, max(start, end - timedelta(minutes=2)).timestamp(), close.timestamp())
+        hi, lo = max([hi, p, *heard]), min([lo, p, *heard])
+        return {"price": p, "high": hi, "low": lo, "pos": (p - lo) / (hi - lo) if hi > lo else 0.5, "time": when_}
     except Exception:
         return None
 
@@ -3169,9 +3177,9 @@ def ref24(syms: list[str]) -> dict:
 @app.get("/api/quotes")
 @crit
 def quotes(symbols: str = "", more: str = "", focus: str = ""):
-    """Latest prices and the change since the previous official close. Each price is the newest trade among IEX in real
-    time (src "stream"/"snapshot"), every US exchange ~15 minutes late ("sip") and the overnight session ~15 minutes late
-    ("overnight"; 8 pm - 4 am ET). `focus` is streamed first (the open stock page), then `symbols` (index tiles,
+    """Latest prices and the change since the previous official close. Each price is the newest trade among Yahoo's stream, a
+    few seconds late ("yahoo"), IEX in real time (src "stream"/"snapshot"), every US exchange ~15 minutes late ("sip") and
+    the overnight session ~15 minutes late ("overnight"; 8 pm - 4 am ET). `focus` is streamed first (the open stock page), then `symbols` (index tiles,
     watchlist), then `more`; at most 30 are streamed. `p24` is the price 24 hours earlier, for `focus` and `symbols`."""
     def parse(x):
         return [s.strip().upper() for s in x.split(",") if s.strip()][:80]
@@ -3195,7 +3203,7 @@ def quotes(symbols: str = "", more: str = "", focus: str = ""):
         out[s] = {"p": q["p"], "t": q.get("t"), "src": q["src"], "prev": prev, "ext": ext,
                   "chg": (q["p"] / prev - 1) if prev else None, "p24": p24.get(s)}
     out.update(crypto_quotes(coins))
-    return {"q": out, "session": session_now(), "stream": prices.status.get("state"), "v": app_version(),
+    return {"q": out, "session": session_now(), "stream": prices.status.get("state"), "yahoo": prices.yh_status.get("state"), "v": app_version(),
             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
